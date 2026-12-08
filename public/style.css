@@ -280,16 +280,16 @@ button#f-reset{background:var(--bg-2);color:var(--ink-2);border:1px solid var(--
 
 /* ---------- capability ---------- */
 .panel-cap{border-color:var(--line-2)}
-.caplist{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:1fr;gap:8px}
+.caplist{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
 @media (min-width:600px){.caplist{grid-template-columns:repeat(auto-fill,minmax(268px,1fr));gap:9px}}
-.caplist li{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:9px;
+.caplist li{display:flex;align-items:center;gap:10px;min-width:0;border:1px solid var(--line);border-radius:9px;
   padding:9px 11px;background:var(--bg-2);font-family:var(--mono);font-size:11.5px}
 .dot{width:8px;height:8px;border-radius:50%;flex:0 0 auto}
 .dot.ok{background:var(--up);box-shadow:0 0 0 3px rgba(34,197,94,.15)}
 .dot.plan{background:var(--orange);box-shadow:0 0 0 3px rgba(249,115,22,.15)}
 .dot.bad{background:var(--dn);box-shadow:0 0 0 3px rgba(239,68,68,.15)}
-.caplist .ep{color:var(--ink-2);overflow:hidden;text-overflow:ellipsis}
-.caplist .vd{margin-left:auto;color:var(--ink-3);font-size:10.5px}
+.caplist .ep{color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;min-width:0}
+.caplist .vd{margin-left:auto;color:var(--ink-3);font-size:10.5px;flex:0 0 auto}
 
 .site-foot{margin-top:30px;padding-top:18px;border-top:1px solid var(--line);color:var(--ink-3);font-size:12.5px}
 .site-foot p{margin:0 0 6px;max-width:88ch}
@@ -775,3 +775,75 @@ button#f-reset{background:var(--bg-2);color:var(--ink-2);border:1px solid var(--
 @media (min-width:1200px){
   .btcard{padding:14px 16px 16px}
 }
+
+/* Token depth under a spread row, pinned to the scroll box width. */
+#rwatab-spreads .spreadwrap{container-type:inline-size}
+#rwa-spreads-table tr.depthrow:hover{background:transparent}
+#rwa-spreads-table tbody tr[aria-expanded="true"]{background:rgba(249,115,22,.08)}
+#rwa-spreads-table td.depthcell{white-space:normal;padding:0 0 8px;border-bottom:1px solid var(--line)}
+.depthpanel{
+  position:sticky;left:0;width:100cqi;max-width:100cqi;box-sizing:border-box;
+  padding:10px 12px 12px;min-width:0;
+}
+.depthlabel{margin:0 0 8px;font-size:12.5px;line-height:1.45;color:var(--ink-2);overflow-wrap:anywhere}
+.depthlabel .srcchips{display:inline-flex;margin-left:6px}
+.depthlist{display:flex;flex-direction:column;gap:8px;min-width:0}
+.depthcard{
+  display:flex;flex-direction:column;gap:8px;min-width:0;
+  border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--bg-2);
+}
+.depthwho{min-width:0}
+.depthwho strong{display:block;font-size:14px;line-height:1.3}
+.depthwho span{display:block;font-size:12px;line-height:1.35;color:var(--ink-3);overflow-wrap:anywhere}
+.depthfields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;margin:0;min-width:0}
+.depthfields div{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:0}
+.depthfields dt{
+  margin:0;min-width:0;font-family:var(--mono);font-size:9.5px;letter-spacing:.08em;
+  text-transform:uppercase;color:var(--ink-3);overflow-wrap:anywhere;
+}
+.depthfields dd{
+  margin:0;font-family:var(--mono);font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap;
+}
+@media (min-width:800px){
+  .depthcard{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,3fr);align-items:center;gap:8px 16px}
+  .depthfields{grid-template-columns:repeat(4,minmax(0,1fr));gap:8px 12px}
+}
+
+/* Daily wrapper prices under the recorded spread chart. */
+#rwa-record-detail{min-width:0}
+#rwa-price-context{min-width:0;margin:0 0 4px}
+#rwa-price-context[hidden]{display:none}
+#rwa-price-title{margin:2px 0 6px;font-size:13px;line-height:1.45;overflow-wrap:anywhere}
+#rwa-price-title .srcchips{display:inline-flex}
+#rwa-price-chart{width:100%;height:140px;min-width:0;margin:0 0 6px}
+#rwa-price-chart svg{display:block;width:100%;height:100%}
+.pricegrid{stroke:#22252e;stroke-width:1;vector-effect:non-scaling-stroke}
+.priceaxis{stroke:#2e323d;stroke-width:1.25;vector-effect:non-scaling-stroke}
+.pricelab{font-family:var(--mono);fill:#6e7686}
+.priceline-0{fill:none;stroke:#f97316;stroke-width:1.75;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
+.priceline-1{fill:none;stroke:#0052ff;stroke-width:1.75;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
+.pricedot-0{fill:#f97316}
+.pricedot-1{fill:#0052ff}
+.pricelegend{list-style:none;display:flex;flex-wrap:wrap;gap:6px 14px;margin:0;padding:0;min-width:0}
+.pricekey{display:flex;align-items:center;gap:6px;min-width:0;font-size:12px;line-height:1.35;color:var(--ink-2)}
+.pricekey span{min-width:0;overflow-wrap:anywhere}
+.priceswatch{display:block;width:14px;height:3px;border-radius:2px;flex:0 0 auto}
+.priceswatch-0{background:#f97316}
+.priceswatch-1{background:#0052ff}
+
+/* CMC endpoints this desk calls. */
+.eplist{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px;min-width:0}
+.epitem{
+  display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:0;
+  border:1px solid var(--line);border-radius:9px;padding:10px 12px;background:var(--bg-2);
+}
+.eproute{min-width:0;max-width:100%;font-family:var(--mono);font-size:11.5px;line-height:1.4;color:var(--ink);overflow-wrap:anywhere}
+.eproute .srcchips{display:inline-flex;margin-left:6px}
+.epfor{margin:0;min-width:0;max-width:100%;font-size:12.5px;line-height:1.4;color:var(--ink-2);overflow-wrap:anywhere}
+@media (min-width:900px){
+  .epitem{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1.7fr) auto;align-items:center;gap:8px 16px}
+}
+
+.depthhead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
+.depthasset{appearance:none;font:inherit;font-size:12px;color:var(--ink-2);background:transparent;border:1px solid var(--line-2);border-radius:99px;padding:4px 12px;cursor:pointer}
+.depthasset:hover{color:var(--ink);border-color:var(--orange)}

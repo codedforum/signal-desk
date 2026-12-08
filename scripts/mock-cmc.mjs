@@ -35,6 +35,22 @@ function assetQuote(a, i) {
 
 const ok = (data) => ({ data, status: { timestamp: NOW(), error_code: 0, error_message: null, credit_count: 1 } });
 
+// One price per UTC day. The day number and the crypto id fix the price, so the
+// series does not move between runs or between requests.
+function dailyQuotes(id, startMs, endMs) {
+  const n = Number(id) || 0;
+  const base = 20 + (Math.abs(n) % 50);
+  const startDay = Date.UTC(new Date(startMs).getUTCFullYear(), new Date(startMs).getUTCMonth(), new Date(startMs).getUTCDate());
+  const endDay = Date.UTC(new Date(endMs).getUTCFullYear(), new Date(endMs).getUTCMonth(), new Date(endMs).getUTCDate());
+  const quotes = [];
+  for (let t = startDay; t <= endDay && quotes.length < 400; t += 86400000) {
+    const day = Math.floor(t / 86400000);
+    const price = +((base + ((day + n) % 30) * 0.1).toFixed(4));
+    quotes.push({ timestamp: new Date(t).toISOString(), quote: { USD: { price } } });
+  }
+  return quotes;
+}
+
 function route(path, q) {
   if (path === '/v5/real-world-assets/assets/list') return ok(ASSETS.map((a, i) => assetQuote(a, i)));
   if (path === '/v5/real-world-assets/quotes/latest') {
@@ -45,6 +61,31 @@ function route(path, q) {
   if (path === '/v5/real-world-assets/info') return ok(ASSETS.map((a) => ({ ...a, about: { description: 'Synthetic sample record.' } })));
   if (path === '/v5/real-world-assets/issuers/list') return ok(ISSUERS.map((name, i) => ({ id: `iss${i}`, name, token_count: 10 + i })));
   if (path === '/v1/dex/platform/list') return ok([]);
+  if (path === '/v3/cryptocurrency/quotes/historical') {
+    const ids = (q.get('id') || '').split(',').map((s) => s.trim()).filter(Boolean);
+    if (!ids.length) {
+      return { _http: 400, status: { timestamp: NOW(), error_code: 400, error_message: 'id is required', credit_count: 0 } };
+    }
+    const startRaw = q.get('time_start');
+    const endRaw = q.get('time_end');
+    let startMs;
+    let endMs;
+    if (startRaw || endRaw) {
+      startMs = Date.parse(startRaw || '');
+      endMs = Date.parse(endRaw || '');
+      if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || startMs > endMs) {
+        return { _http: 400, status: { timestamp: NOW(), error_code: 400, error_message: 'time range not accepted', credit_count: 0 } };
+      }
+    } else {
+      const count = Math.max(1, Math.min(Number(q.get('count')) || 30, 120));
+      const today = new Date();
+      endMs = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
+      startMs = endMs - (count - 1) * 86400000;
+    }
+    const data = {};
+    for (const id of ids) data[id] = { id: Number(id), quotes: dailyQuotes(id, startMs, endMs) };
+    return ok(data);
+  }
   return null;
 }
 
@@ -53,5 +94,10 @@ http.createServer((req, res) => {
   const body = route(u.pathname, u.searchParams);
   res.setHeader('content-type', 'application/json');
   if (!body) { res.statusCode = 403; return res.end(JSON.stringify({ status: { error_code: 1006, error_message: 'Not served by the sample mock.' } })); }
+  if (body._http) {
+    res.statusCode = body._http;
+    const { _http, ...rest } = body;
+    return res.end(JSON.stringify(rest));
+  }
   res.end(JSON.stringify(body));
 }).listen(PORT, '127.0.0.1', () => console.log(`mock cmc on ${PORT}`));

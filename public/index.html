@@ -15,7 +15,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Signal">
 <link rel="apple-touch-icon" href="img/mark.png">
-<link rel="stylesheet" href="style.css?v=20261208c">
+<link rel="stylesheet" href="style.css?v=20261208e">
 </head>
 <body>
 <div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>
@@ -267,7 +267,7 @@
       <p class="hint">The same asset is tokenised by issuers who never agree a price with each other. This ranks the universe by how far apart those versions are, weighted by where the trading actually happens: a wide gap between two venues nobody uses is a small fact, and the weighted column is what says so. Every figure comes from one batched quote, so the whole board costs two API calls however many people read it.</p>
       <div id="rwa-spread-head"></div>
       <p class="bridgesum" id="rwa-bridge-sum" hidden></p>
-      <div class="tablewrap"><table class="tbl" id="rwa-spreads-table">
+      <div class="tablewrap spreadwrap"><table class="tbl" id="rwa-spreads-table">
         <thead><tr>
           <th>Asset</th><th class="num">Weighted</th><th class="num">Raw</th>
           <th class="num">Top venue</th><th>Cheapest</th><th>Dearest</th>
@@ -300,6 +300,11 @@
       <div id="rwa-record-detail" hidden>
         <h3 class="subhead" id="rwa-record-title"></h3>
         <div id="rwa-record-chart"></div>
+        <div id="rwa-price-context" hidden>
+          <h4 class="subhead" id="rwa-price-title">Price context: daily price of the most traded wrappers, CoinMarketCap historical quotes</h4>
+          <div id="rwa-price-chart"></div>
+          <ul class="pricelegend" id="rwa-price-legend"></ul>
+        </div>
         <p class="hint" id="rwa-record-note" role="status"></p>
       </div>
       <div class="trackdls" id="rwa-record-downloads">
@@ -395,6 +400,13 @@
     <p class="lede">Every endpoint is checked against the live API with the correct method. A refusal here is a subscription limit, not a failure, and the panels are drawn from whatever is reachable.</p>
     <ul class="caplist" id="cap-list"></ul>
   </section>
+  <section class="panel reveal" id="endpoints-panel" aria-labelledby="endpoints-used-title">
+    <div class="phead">
+      <h2 id="endpoints-used-title">CMC endpoints used by Signal Desk</h2>
+      <code class="src">GET /api/endpoints-used</code>
+    </div>
+    <ul class="eplist" id="endpoints-used"></ul>
+  </section>
   <section class="panel reveal">
     <div class="phead"><h2>Spend</h2><code class="src">credit accounting</code></div>
     <p class="lede">The free plan allows 15,000 credits a month. Responses and refusals are both cached with explicit TTLs, so a full desk render costs five.</p>
@@ -447,6 +459,6 @@
 <div class="toasts" id="toasts" aria-live="polite"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-<script src="app.js?v=20261208c"></script>
+<script src="app.js?v=20261208e"></script>
 </body>
 </html>

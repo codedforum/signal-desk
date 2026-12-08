@@ -21,6 +21,8 @@ const backtest = require('./lib/backtest');
 const brain = require('./lib/brain');
 const { PlatformMap } = require('./lib/platform');
 const { num, usdQuote, rwaAssetRow, spreadBoard, withChains, bridgeOf } = require('./lib/board');
+const { priceContext } = require('./lib/price-context');
+const { mergeEvidence } = require('./lib/endpoints-used');
 
 const app = express();
 const PORT = process.env.PORT || 3131;
@@ -478,6 +480,10 @@ app.get('/api/evidence', (_req, res) => {
   res.json({ ok: true, data: cmc.evidence() });
 });
 
+app.get('/api/endpoints-used', (_req, res) => {
+  res.json({ ok: true, data: mergeEvidence(cmc.evidence()) });
+});
+
 app.get('/api/rwa/types', safe(async (_req, res) => {
   res.json({ ok: true, all: cmc.RWA_TYPES, populated: await liveRwaTypes() });
 }));
@@ -635,6 +641,42 @@ app.get('/api/rwa/track-record', safe(async (_req, res) => {
   const names = await trackNames();
   const assets = trackrecord.overview(trackStore(now), names, now);
   res.json({ ok: true, ...trackMeta(), now, assets });
+}));
+
+function utcMidnightMs(sec) {
+  const d = new Date(sec * 1000);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+}
+
+// The recorded window for one asset, widened to whole UTC days so a daily
+// close series covers the first and last reading.
+function recordedWindow(assetId) {
+  const now = Math.floor(Date.now() / 1000);
+  const since = now - history.RETAIN_DAYS * history.DAY;
+  let series = [];
+  try {
+    series = trackStore(now).series(assetId, since).filter((p) => p && typeof p.t === 'number' && p.t <= now);
+  } catch { series = []; }
+  const fromSec = series.length ? series[0].t : now - history.RETAIN_DAYS * history.DAY;
+  const toSec = series.length ? series[series.length - 1].t : now;
+  const fromMs = utcMidnightMs(fromSec);
+  let toMs = utcMidnightMs(toSec) + 86400000 - 1000;
+  if (toMs < fromMs) toMs = fromMs + 86400000 - 1000;
+  return { from: new Date(fromMs).toISOString(), to: new Date(toMs).toISOString() };
+}
+
+app.get('/api/rwa/price-context/:id', safe(async (req, res) => {
+  let body = { ok: false, id: req.params.id, verdict: 'error', tokens: [] };
+  let provenance = [];
+  try {
+    const traced = await cmc.trace(() => priceContext(req.params.id, { windowFor: recordedWindow }));
+    if (traced && traced.result) body = traced.result;
+    provenance = (traced && traced.provenance) || [];
+  } catch (e) {
+    body = { ok: false, id: req.params.id, verdict: 'error', msg: e.message, tokens: [] };
+  }
+  if (!Array.isArray(body.tokens)) body.tokens = [];
+  res.json({ ...body, provenance });
 }));
 
 app.get('/api/rwa/track-record/:id', safe(async (req, res) => {
@@ -858,27 +900,33 @@ async function recordSnapshot(reason) {
   }
 }
 
-app.listen(PORT, () => {
-  console.log(`[cmc-signal] listening on ${PORT}`);
-  console.log(`[cmc-signal] key present: ${!!process.env.CMC_API_KEY}`);
-  console.log(`[cmc-signal] highlight chains: ${HIGHLIGHT.join(', ')}`);
-  console.log(`[cmc-signal] recording spreads every ${Math.round(RECORD_MS / 60000)}m to ${hist.file}`);
+function listen() {
+  return app.listen(PORT, () => {
+    console.log(`[cmc-signal] listening on ${PORT}`);
+    console.log(`[cmc-signal] key present: ${!!process.env.CMC_API_KEY}`);
+    console.log(`[cmc-signal] highlight chains: ${HIGHLIGHT.join(', ')}`);
+    console.log(`[cmc-signal] recording spreads every ${Math.round(RECORD_MS / 60000)}m to ${hist.file}`);
 
-  if (process.env.RECORD_SPREADS === 'off') {
-    console.log('[cmc-signal] spread recording disabled by RECORD_SPREADS=off');
-    return;
-  }
-  // A short delay so a restart does not fire a snapshot before the process has
-  // settled, and unref so the timer never holds the process open by itself.
-  // Chains first, so the very first snapshot and the first page load already
-  // know which network each wrapper is on.
-  setTimeout(() => { fillPlatforms().then(() => recordSnapshot('boot')); }, 20 * 1000).unref();
-  setInterval(() => recordSnapshot('timer'), RECORD_MS).unref();
-  // Once a day, drop whatever has aged out of the window.
-  setInterval(() => {
-    try {
-      const r = hist.prune();
-      if (r.removed) console.log(`[cmc-signal] history pruned: ${r.removed} snapshots aged out`);
-    } catch (e) { console.log(`[cmc-signal] prune failed: ${e.message}`); }
-  }, 24 * 60 * 60 * 1000).unref();
-});
+    if (process.env.RECORD_SPREADS === 'off') {
+      console.log('[cmc-signal] spread recording disabled by RECORD_SPREADS=off');
+      return;
+    }
+    // A short delay so a restart does not fire a snapshot before the process has
+    // settled, and unref so the timer never holds the process open by itself.
+    // Chains first, so the very first snapshot and the first page load already
+    // know which network each wrapper is on.
+    setTimeout(() => { fillPlatforms().then(() => recordSnapshot('boot')); }, 20 * 1000).unref();
+    setInterval(() => recordSnapshot('timer'), RECORD_MS).unref();
+    // Once a day, drop whatever has aged out of the window.
+    setInterval(() => {
+      try {
+        const r = hist.prune();
+        if (r.removed) console.log(`[cmc-signal] history pruned: ${r.removed} snapshots aged out`);
+      } catch (e) { console.log(`[cmc-signal] prune failed: ${e.message}`); }
+    }, 24 * 60 * 60 * 1000).unref();
+  });
+}
+
+if (require.main === module) listen();
+
+module.exports = { app };

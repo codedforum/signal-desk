@@ -36,6 +36,8 @@ This project existed before the hackathon. Round 1 was September 2026. The Round
 
 Commit subjects since then:
 
+- R3 2026-12-08: token depth on spread rows, daily price context on the track record chart, CMC endpoints used list
+- R2 2026-12-08: add the latest QA commit to the README and fix the paid plan pill plural
 - R2 2026-12-08: latest spread in the track record overview, hidden banners stay hidden, backtest cached for ten minutes
 - R2 2026-12-08: list the QA commits in the README and cache-bust app.js and style.css
 - R2 2026-12-08: pretty-print the dialog excerpt, including excerpts cut at the size cap
@@ -121,9 +123,16 @@ Every panel names its source in the UI as well as here.
 | `/v5/real-world-assets/map` | GET | asset id and type taxonomy | yes |
 | `/v5/real-world-assets/info` | GET | the registrant behind a token: industry, founded, employees, SEC CIK | yes |
 | `/v5/real-world-assets/quotes/latest` | GET | tokenised price and cap, plus the tokens representing the asset | yes |
+| `/v3/cryptocurrency/quotes/historical` | GET | daily price context on the Track record chart | yes |
 | `/v5/real-world-assets/issuers/list` | GET | the issuer explorer | yes |
 | `/v5/real-world-assets/issuers` | GET | one issuer and everything it has tokenised | yes |
-| `/v5/real-world-assets/market-pairs/list` | GET | per-asset market pairs, refused on free | no |
+| `/v5/real-world-assets/market-pairs/list` | GET | per-asset market pairs, not on this plan (403) | no |
+
+Round 3 additions, each with a visible purpose and a source chip that opens the real response:
+
+- Token depth: each spread row opens to list every wrapper of the asset (issuer, chain, price, 24h volume, volume share, premium to the volume weighted price). It reads the same batched `/v5/real-world-assets/quotes/latest` call, so it adds no credits.
+- Price context: the Track record chart gets a second chart of daily prices for the two most traded wrappers, from `/v3/cryptocurrency/quotes/historical`, over the recorded window. One call per asset, cached for 60 minutes.
+- `GET /api/endpoints-used` and the "CMC endpoints used" panel in the API view list every endpoint the product calls, with the status of its last recorded call. `/v5/real-world-assets/market-pairs/list` is listed as not on this plan (HTTP 403 on the Startup plan).
 
 App routes that read the recorder, and the CMC endpoints behind each one:
 

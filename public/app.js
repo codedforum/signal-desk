@@ -533,6 +533,7 @@ function show(view) {
   if (view === 'rotation') { initThree(); if (threeRefresh) requestAnimationFrame(threeRefresh); }
   if (view === 'chains') loadChains();
   if (view === 'rwa') loadRwa();
+  if (view === 'api') loadEndpointsUsed();
   if (view === 'screener') renderScreen();
   if (view === 'portfolio') { renderPortfolio(); renderAlerts(); }
 }
@@ -853,6 +854,9 @@ let backtestLoaded = false;
 let trackSeq = 0;
 let trackDrawn = null;
 let trackPaint = 0;
+let priceDrawn = null;
+let pricePaint = 0;
+const priceContextCache = new Map();
 
 function rwaTab(name) {
   for (const t of ['assets', 'spreads', 'issuers', 'sectors', 'record']) {
@@ -872,6 +876,9 @@ function rwaTab(name) {
     loadBacktest();
     const host = $('#rwa-record-chart');
     if (trackDrawn && host) paintTrackChart(host, trackDrawn);
+    const priceHost = $('#rwa-price-chart');
+    const priceBox = $('#rwa-price-context');
+    if (priceDrawn && priceHost && priceBox && !priceBox.hidden) paintPriceChart(priceHost, priceDrawn);
   }
 }
 
@@ -897,6 +904,43 @@ function citeSource(node, items) {
   if (!node || typeof window.sourceChip !== 'function') return;
   const chip = window.sourceChip(items);
   if (chip && chip.childElementCount) node.append(chip);
+}
+
+function chainTxt(chain) {
+  if (chain == null || String(chain).trim() === '') return 'n/a';
+  return String(chain);
+}
+
+function sharePct(n) {
+  if (typeof n !== 'number' || !isFinite(n)) return 'n/a';
+  return (n * 100).toFixed(1) + '%';
+}
+
+function premiumTxt(n) {
+  if (typeof n !== 'number' || !isFinite(n)) return 'n/a';
+  return (n > 0 ? '+' : '') + n.toFixed(1) + ' bps';
+}
+
+function depthCard(t) {
+  const card = el('article', 'depthcard');
+  const who = el('div', 'depthwho');
+  who.append(el('strong', null, t && t.symbol ? t.symbol : 'n/a'));
+  who.append(el('span', null, t && t.issuer ? t.issuer : 'n/a'));
+  who.append(el('span', null, chainTxt(t && t.chain)));
+  card.append(who);
+  const dl = el('dl', 'depthfields');
+  const add = (lab, val, tone) => {
+    const wrap = el('div');
+    wrap.append(el('dt', null, lab));
+    wrap.append(el('dd', tone || null, val));
+    dl.append(wrap);
+  };
+  add('Price', px(t && t.price));
+  add('24h volume', usd(t && t.volume24h));
+  add('Volume share', sharePct(t && t.volumeShare));
+  add('Premium vs vwap', premiumTxt(t && t.premiumBps), cls(t && t.premiumBps));
+  card.append(dl);
+  return card;
 }
 
 let rwaSpreadsLoaded = false;
@@ -947,6 +991,7 @@ async function loadRwaSpreads() {
       citeSource(sum, quoteProv);
     }
 
+    let depthSeq = 0;
     for (const a of r.data) {
       const tr = el('tr');
       const first = el('td');
@@ -991,12 +1036,49 @@ async function loadRwaSpreads() {
       tr.append(venue(a.cheapest));
       tr.append(venue(a.dearest));
 
+      const depthId = 'rwa-depth-' + (depthSeq++);
       tr.className = 'rowopen';
       tr.tabIndex = 0;
-      const open = () => openRwaAsset(a.id, a.symbol, a.name, a.bridge);
-      tr.onclick = open;
-      tr.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } };
+      tr.setAttribute('aria-expanded', 'false');
+      tr.setAttribute('aria-controls', depthId);
+      const detail = el('tr', 'depthrow');
+      detail.id = depthId;
+      detail.hidden = true;
+      const cell = el('td', 'depthcell');
+      cell.colSpan = 6;
+      const panel = el('div', 'depthpanel');
+      const label = el('p', 'depthlabel');
+      label.append(document.createTextNode('Token depth: every wrapper of this asset, from the same batched quote'));
+      attachSource(label, quoteProv);
+      const assetBtn = el('button', 'depthasset', 'Asset detail');
+      assetBtn.type = 'button';
+      assetBtn.addEventListener('click', () => openRwaAsset(a.id, a.symbol, a.name, a.bridge));
+      const labelRow = el('div', 'depthhead');
+      labelRow.append(label, assetBtn);
+      panel.append(labelRow);
+      const list = el('div', 'depthlist');
+      const tokens = Array.isArray(a.tokens) ? a.tokens : [];
+      for (const token of tokens) list.append(depthCard(token));
+      panel.append(list);
+      cell.append(panel);
+      detail.append(cell);
+      const toggleDepth = () => {
+        const open = tr.getAttribute('aria-expanded') !== 'true';
+        tr.setAttribute('aria-expanded', open ? 'true' : 'false');
+        detail.hidden = !open;
+      };
+      tr.addEventListener('click', (e) => {
+        if (e.target.closest('button, a')) return;
+        toggleDepth();
+      });
+      tr.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        if (e.target.closest('button, a')) return;
+        e.preventDefault();
+        toggleDepth();
+      });
       tb.append(tr);
+      tb.append(detail);
     }
     const spreadNote = `${r.ranked} of ${r.scanned} assets have two or more wrappers trading at once. `
       + 'Weighted is the range the middle 80% of volume sits in, raw is the outright gap between '
@@ -1630,6 +1712,202 @@ function layoutTrackLabels(svg) {
   }
 }
 
+function priceTick(n) {
+  if (!isFinite(n)) return '';
+  const a = Math.abs(n);
+  let body;
+  if (a >= 1000) body = usd(a);
+  else if (a >= 100) body = '$' + a.toFixed(0);
+  else if (a >= 1) body = '$' + a.toFixed(2);
+  else body = '$' + Number(a).toPrecision(2);
+  return n < 0 ? '-' + body : body;
+}
+
+function priceWhen(sec) {
+  const d = new Date(sec * 1000);
+  try {
+    return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(d);
+  } catch {
+    return d.toLocaleDateString();
+  }
+}
+
+function priceTokens(payload) {
+  if (!payload || payload.ok !== true || !Array.isArray(payload.tokens)) return [];
+  const out = [];
+  for (const t of payload.tokens) {
+    if (!t || !Array.isArray(t.points)) continue;
+    const points = t.points
+      .filter((p) => p && typeof p.t === 'number' && typeof p.price === 'number' && isFinite(p.t) && isFinite(p.price))
+      .slice()
+      .sort((a, b) => a.t - b.t);
+    if (!points.length) continue;
+    out.push({ symbol: t.symbol || '', issuer: t.issuer || '', points });
+    if (out.length === 2) break;
+  }
+  return out;
+}
+
+function buildPriceSvg(model, width, height) {
+  const w = Math.max(240, Math.round(width));
+  const h = Math.max(120, Math.round(height));
+  const series = model.tokens;
+  const all = series.flatMap((s) => s.points);
+  let lo = Math.min(...all.map((p) => p.price));
+  let hi = Math.max(...all.map((p) => p.price));
+  if (!(hi > lo)) { lo -= 1; hi += 1; }
+  const yPad = (hi - lo) * 0.12;
+  lo -= yPad;
+  hi += yPad;
+  const yAxis = axisTicks(lo, hi, 3);
+  let longest = '';
+  for (const v of yAxis.ticks) {
+    const lab = priceTick(v);
+    if (lab.length > longest.length) longest = lab;
+  }
+  const padL = Math.min(72, Math.max(40, longest.length * 6.6 + 12));
+  const padR = 8;
+  const padT = 14;
+  const padB = 22;
+  const plotW = Math.max(40, w - padL - padR);
+  const plotH = Math.max(36, h - padT - padB);
+  const t0 = Math.min(...all.map((p) => p.t));
+  const t1 = Math.max(...all.map((p) => p.t));
+  const span = Math.max(t1 - t0, 1);
+  const xOf = (t) => padL + ((t - t0) / span) * plotW;
+  const yOf = (v) => padT + (1 - (v - lo) / (hi - lo)) * plotH;
+
+  const svg = svgEl('svg', {
+    viewBox: '0 0 ' + w + ' ' + h,
+    focusable: 'false',
+    'aria-hidden': 'true',
+  });
+  const title = svgEl('title');
+  title.textContent = 'Daily price of the most traded wrappers';
+  svg.append(title);
+
+  for (const v of yAxis.ticks) {
+    const y = yOf(v);
+    if (y < padT - 1 || y > padT + plotH + 1) continue;
+    svg.append(svgEl('line', {
+      class: 'pricegrid', x1: padL, x2: padL + plotW, y1: y.toFixed(1), y2: y.toFixed(1),
+    }));
+    svg.append(svgText({
+      class: 'pricelab', x: (padL - 4).toFixed(1), y: y.toFixed(1),
+      'text-anchor': 'end', 'dominant-baseline': 'middle', 'font-size': '10',
+      'font-family': 'IBM Plex Mono, ui-monospace, monospace',
+    }, priceTick(v)));
+  }
+
+  svg.append(svgEl('line', {
+    class: 'priceaxis', x1: padL, x2: padL + plotW, y1: padT + plotH, y2: padT + plotH,
+  }));
+  svg.append(svgEl('line', {
+    class: 'priceaxis', x1: padL, x2: padL, y1: padT, y2: padT + plotH,
+  }));
+
+  series.forEach((s, i) => {
+    const line = i === 0 ? 'priceline-0' : 'priceline-1';
+    const dot = i === 0 ? 'pricedot-0' : 'pricedot-1';
+    if (s.points.length === 1) {
+      const p = s.points[0];
+      svg.append(svgEl('circle', {
+        class: dot, cx: xOf(p.t).toFixed(1), cy: yOf(p.price).toFixed(1), r: '3',
+      }));
+      return;
+    }
+    let d = '';
+    s.points.forEach((p, n) => {
+      d += (n ? 'L' : 'M') + xOf(p.t).toFixed(1) + ',' + yOf(p.price).toFixed(1) + ' ';
+    });
+    svg.append(svgEl('path', { class: line, d: d.trim() }));
+  });
+
+  const startLab = priceWhen(t0);
+  const endLab = priceWhen(t1);
+  const xCount = startLab === endLab ? 1 : (w < 480 ? 3 : 4);
+  for (let i = 0; i < xCount; i++) {
+    const t = t0 + span * (xCount === 1 ? 0 : i / (xCount - 1));
+    const anchor = i === 0 ? 'start' : i === xCount - 1 ? 'end' : 'middle';
+    const x = i === 0 ? padL : i === xCount - 1 ? padL + plotW : xOf(t);
+    svg.append(svgText({
+      class: 'pricelab', x: x.toFixed(1), y: h - 5,
+      'text-anchor': anchor, 'font-size': '10',
+      'font-family': 'IBM Plex Mono, ui-monospace, monospace',
+    }, priceWhen(t)));
+  }
+  return svg;
+}
+
+function paintPriceChart(host, model) {
+  const gen = ++pricePaint;
+  host.classList.add('pricechart');
+  requestAnimationFrame(() => {
+    if (gen !== pricePaint || !host.isConnected) return;
+    const w = host.clientWidth || 320;
+    const h = host.clientHeight || 140;
+    host.textContent = '';
+    host.append(buildPriceSvg(model, w, h));
+  });
+}
+
+function hidePriceContext() {
+  priceDrawn = null;
+  pricePaint += 1;
+  const box = $('#rwa-price-context');
+  const host = $('#rwa-price-chart');
+  const legend = $('#rwa-price-legend');
+  const title = $('#rwa-price-title');
+  if (box) box.hidden = true;
+  if (host) {
+    host.textContent = '';
+    host.classList.remove('pricechart');
+  }
+  if (legend) legend.textContent = '';
+  if (title) title.querySelectorAll('.srcchips').forEach((n) => n.remove());
+}
+
+function renderPriceContext(payload) {
+  const box = $('#rwa-price-context');
+  if (!box) return;
+  const tokens = priceTokens(payload);
+  if (!tokens.length) {
+    hidePriceContext();
+    return;
+  }
+  const title = $('#rwa-price-title');
+  if (title) {
+    title.textContent = 'Price context: daily price of the most traded wrappers, CoinMarketCap historical quotes';
+    attachSource(title, provEnding(payload.provenance, '/quotes/historical'));
+  }
+  const legend = $('#rwa-price-legend');
+  if (legend) {
+    legend.textContent = '';
+    tokens.forEach((t, i) => {
+      const li = el('li', 'pricekey');
+      li.append(el('span', 'priceswatch priceswatch-' + i));
+      const name = t.symbol || 'wrapper';
+      li.append(el('span', null, t.issuer ? name + ', ' + t.issuer : name));
+      legend.append(li);
+    });
+  }
+  priceDrawn = { tokens };
+  box.hidden = false;
+  const host = $('#rwa-price-chart');
+  if (host) paintPriceChart(host, priceDrawn);
+}
+
+function priceContextOnce(id) {
+  const key = String(id);
+  if (!priceContextCache.has(key)) {
+    const pending = fetch('api/rwa/price-context/' + encodeURIComponent(key))
+      .then((x) => x.json())
+      .catch(() => ({ ok: false, tokens: [] }));
+    priceContextCache.set(key, pending);
+  }
+  return priceContextCache.get(key);
+}
+
 function paintTrackChart(host, model) {
   const gen = ++trackPaint;
   host.classList.add('trackchart');
@@ -1665,6 +1943,11 @@ async function openTrackAsset(row, tr) {
   const host = $('#rwa-record-chart');
   const name = row.name || ('Asset ' + row.id);
   if (detail) detail.hidden = false;
+  hidePriceContext();
+  priceContextOnce(row.id).then((pricePayload) => {
+    if (seq !== trackSeq) return;
+    renderPriceContext(pricePayload);
+  });
   if (title) title.textContent = name;
   if (note) note.textContent = 'Loading the series for ' + name + '.';
   if (host) {
@@ -2053,11 +2336,13 @@ async function loadBacktest() {
 }
 
 addEventListener('resize', () => {
-  if (!trackDrawn) return;
   const tab = $('#rwatab-record');
+  if (!tab || tab.hidden) return;
   const host = $('#rwa-record-chart');
-  if (!tab || tab.hidden || !host) return;
-  paintTrackChart(host, trackDrawn);
+  if (trackDrawn && host) paintTrackChart(host, trackDrawn);
+  const priceHost = $('#rwa-price-chart');
+  const priceBox = $('#rwa-price-context');
+  if (priceDrawn && priceHost && priceBox && !priceBox.hidden) paintPriceChart(priceHost, priceDrawn);
 });
 
 const wrapName = (t) => t.issuer ? `${t.symbol || '?'} by ${t.issuer}` : (t.symbol || t.name || 'a wrapper');
@@ -2838,6 +3123,67 @@ function renderRotation(rows) {
 
 /* ============================ capability ============================ */
 
+function provenanceForEndpoint(row, evidence) {
+  const list = Array.isArray(evidence) ? evidence : [];
+  const hit = list.find((e) => e && endpointPath(e.endpoint) === endpointPath(row.endpoint));
+  if (hit) return hit;
+  if (row.lastFetchedAt == null && row.lastStatus == null) return null;
+  return {
+    endpoint: row.endpoint,
+    method: row.method,
+    status: row.lastStatus,
+    fetchedAt: row.lastFetchedAt,
+  };
+}
+
+let endpointsSeq = 0;
+async function loadEndpointsUsed() {
+  const ul = $('#endpoints-used');
+  if (!ul) return;
+  const seq = ++endpointsSeq;
+  if (!ul.querySelector('.epitem')) {
+    ul.textContent = '';
+    ul.append(el('li', 'skel', 'reading the endpoint list'));
+  }
+  let rows = null;
+  let evidence = [];
+  try {
+    const [listed, ev] = await Promise.all([
+      fetch('api/endpoints-used').then((x) => x.json()).catch(() => null),
+      fetch('api/evidence').then((x) => x.json()).catch(() => null),
+    ]);
+    if (seq !== endpointsSeq) return;
+    rows = listed && listed.ok && Array.isArray(listed.data) ? listed.data : null;
+    if (ev && Array.isArray(ev.data)) evidence = ev.data;
+  } catch {
+    if (seq !== endpointsSeq) return;
+    rows = null;
+  }
+  if (seq !== endpointsSeq) return;
+  ul.textContent = '';
+  if (!rows) {
+    ul.append(el('li', 'skel', 'offline'));
+    return;
+  }
+  if (!rows.length) {
+    ul.append(el('li', 'skel', 'none listed'));
+    return;
+  }
+  for (const row of rows) {
+    const li = el('li', 'epitem');
+    const route = el('div', 'eproute');
+    const method = String(row.method || '').toUpperCase();
+    route.append(document.createTextNode((method ? method + ' ' : '') + (row.endpoint || '')));
+    const prov = provenanceForEndpoint(row, evidence);
+    if (prov) attachSource(route, prov);
+    li.append(route);
+    li.append(el('p', 'epfor', row.usedFor || ''));
+    const status = row.status === 'not on this plan' ? 'not on this plan' : (row.status || 'used');
+    li.append(el('span', 'pill ' + (status === 'used' ? 'good' : 'warn'), status));
+    ul.append(li);
+  }
+}
+
 function renderCapability(cap) {
   const ul = $('#cap-list'); if (!ul) return;
   ul.textContent = '';
@@ -2908,6 +3254,7 @@ async function load() {
     $('#regime-why').textContent = String(e.message);
   }
   try { renderCapability(await fetch('api/capability').then((x) => x.json())); } catch { renderCapability(null); }
+  loadEndpointsUsed();
   loadWatch();
 
   // The 3D view needs SIGNAL, which arrives after the first paint. Someone who
