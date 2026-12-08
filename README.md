@@ -36,6 +36,10 @@ This project existed before the hackathon. Round 1 was September 2026. The Round
 
 Commit subjects since then:
 
+- R2 2026-12-08: pretty-print the dialog excerpt, including excerpts cut at the size cap
+- R2 2026-12-08: track record chart as a connected mean line with a min to max band
+- R2 2026-12-08: README track wording for the Round 2 entry
+- R2 2026-12-08: MCP tools rwa_spread_history and rwa_provenance, Round 2 README section
 - R2 2026-12-08: bridge check labels on the dislocation board
 - R2 2026-12-08: backtest section on the Track record tab with baseline and caveat
 - R2 2026-12-08: backtest of the unusually wide flag, no look ahead, with baseline and Wilson interval
