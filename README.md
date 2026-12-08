@@ -36,6 +36,8 @@ This project existed before the hackathon. Round 1 was September 2026. The Round
 
 Commit subjects since then:
 
+- R2 2026-12-08: latest spread in the track record overview, hidden banners stay hidden, backtest cached for ten minutes
+- R2 2026-12-08: list the QA commits in the README and cache-bust app.js and style.css
 - R2 2026-12-08: pretty-print the dialog excerpt, including excerpts cut at the size cap
 - R2 2026-12-08: track record chart as a connected mean line with a min to max band
 - R2 2026-12-08: README track wording for the Round 2 entry

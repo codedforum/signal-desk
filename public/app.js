@@ -2868,7 +2868,7 @@ function renderCapability(cap) {
   }
   const gated = (cap.gated && cap.gated.length) || 0;
   const p = $('#pill-plan');
-  p.textContent = gated ? gated + ' endpoints need a paid plan' : 'all endpoints reachable';
+  p.textContent = gated ? gated + (gated === 1 ? ' endpoint needs' : ' endpoints need') + ' a paid plan' : 'all endpoints reachable';
   p.className = 'pill ' + (gated ? 'warn' : 'good');
   const dl = $('#usage-stats');
   if (dl && cap.usage) {
