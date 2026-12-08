@@ -25,6 +25,7 @@ const summary = tr.summarise(series, newest);
 ok(near(summary.spanDays, 13, 0.05), 'spanDays is near 13');
 ok(summary.coverage < 1, 'coverage is below 1');
 ok(summary.coverage > 0.9, 'the miss is the gap, not a short file');
+ok(typeof summary.latestWeightedBps === 'number', 'summary carries the latest weighted reading');
 ok(summary.gaps.length === 1, 'one gap longer than 20 minutes');
 ok(summary.gaps[0].minutes === 180, 'that gap is the planted 3 hours');
 ok(summary.largestGapMinutes === 180, 'largest gap is 3 hours');

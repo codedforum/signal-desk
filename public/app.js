@@ -1742,6 +1742,10 @@ async function loadTrackRecord() {
 // The list rows carry the verdict, not the latest basis-point reading.
 // The export is one row per reading, so the newest weighted value per asset fills that column.
 async function fillTrackLatest() {
+  // The overview rows already carry latestWeightedBps. The export is a full-window
+  // download (megabytes on the live recorder), so it is only the fallback.
+  const cells = $$('#rwa-record-table tbody tr[data-id] [data-k="latest"]');
+  if (cells.length && cells.every((c) => c.textContent && c.textContent !== 'n/a')) return;
   let payload = null;
   try {
     payload = await fetch('api/rwa/track-record-export.json').then((x) => x.json());

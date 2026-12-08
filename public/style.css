@@ -690,6 +690,7 @@ button#f-reset{background:var(--bg-2);color:var(--ink-2);border:1px solid var(--
 .trackbanner{display:flex;flex-direction:column;gap:4px;margin:0 0 14px;padding:12px 14px;
   border:1px solid rgba(249,115,22,.75);border-radius:var(--r);
   background:rgba(249,115,22,.16);color:#ffe8d2}
+.trackbanner[hidden]{display:none}
 .trackbanner strong{font-family:var(--mono);font-size:12.5px;font-weight:700;
   letter-spacing:.08em;text-transform:uppercase;color:#ffd7b3}
 .trackbanner span{font-size:13.5px;line-height:1.45;color:#ffe8d2}

@@ -683,6 +683,9 @@ app.get('/api/rwa/track-record-export.csv', safe(async (_req, res) => {
   sendTrackExport(res, trackrecord.recordedRows(trackStore(now), now), true, now);
 }));
 
+const backtestCache = new Map();
+const BACKTEST_TTL_MS = 10 * 60 * 1000;
+
 // Did the unusually wide flag come back toward that asset's own median.
 // Same recorder file as the track record, including the fixture switch.
 app.get('/api/rwa/backtest', safe(async (req, res) => {
@@ -694,6 +697,11 @@ app.get('/api/rwa/backtest', safe(async (req, res) => {
       return res.status(400).json({ ok: false, error: 'horizon must be 1, 6, or 24' });
     }
   }
+  // The recorder only appends every 15 minutes, and the full pass over a month of
+  // readings takes seconds, so one result is reused for ten minutes per horizon.
+  const cacheKey = String(horizonHours);
+  const hit = backtestCache.get(cacheKey);
+  if (hit && Date.now() - hit.at < BACKTEST_TTL_MS) return res.json(hit.body);
   const now = Math.floor(Date.now() / 1000);
   const names = await trackNames();
   const report = backtest.reportFromStore(trackStore(now), { now, names, horizonHours });
@@ -706,6 +714,7 @@ app.get('/api/rwa/backtest', safe(async (req, res) => {
   };
   if (TRACK_FIXTURE) body.synthetic = true;
   if (horizonHours != null) body.horizon = horizonHours;
+  backtestCache.set(cacheKey, { at: Date.now(), body });
   res.json(body);
 }));
 
