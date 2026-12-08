@@ -835,6 +835,30 @@ function rwaTab(name) {
   }
 }
 
+function bridgeLabel(verdict) {
+  if (verdict === 'same-chain') return 'same chain';
+  if (verdict === 'cross-chain') return 'cross chain';
+  if (verdict === 'closed-venue') return 'closed venue';
+  return 'unknown';
+}
+
+function bridgeBadge(bridge) {
+  const known = ['same-chain', 'cross-chain', 'closed-venue', 'unknown'];
+  const verdict = bridge && known.includes(bridge.verdict) ? bridge.verdict : 'unknown';
+  const badge = el('span', 'bridgebadge bridge-' + verdict, bridgeLabel(verdict));
+  if (bridge && bridge.text) {
+    badge.title = bridge.text;
+    badge.setAttribute('aria-label', bridge.text);
+  }
+  return badge;
+}
+
+function citeSource(node, items) {
+  if (!node || typeof window.sourceChip !== 'function') return;
+  const chip = window.sourceChip(items);
+  if (chip && chip.childElementCount) node.append(chip);
+}
+
 let rwaSpreadsLoaded = false;
 async function loadRwaSpreads() {
   if (rwaSpreadsLoaded) return; rwaSpreadsLoaded = true;
@@ -872,12 +896,23 @@ async function loadRwaSpreads() {
       + `against ${wrapName(widest.dearest)} at ${px(widest.dearest.price)}, `
       + `around a volume weighted ${px(widest.vwap)}.`));
     head.append(box);
+    const cross = r.bridgeSummary && Number.isFinite(Number(r.bridgeSummary.crossChain))
+      ? Number(r.bridgeSummary.crossChain)
+      : r.data.filter((a) => a.bridge && a.bridge.verdict === 'cross-chain').length;
+    const ranked = Number.isFinite(Number(r.ranked)) ? Number(r.ranked) : r.data.length;
+    const sum = $('#rwa-bridge-sum');
+    if (sum) {
+      sum.hidden = false;
+      sum.textContent = `${cross} of ${ranked} ranked assets have their cheap and dear side on different chains.`;
+      citeSource(sum, quoteProv);
+    }
 
     for (const a of r.data) {
       const tr = el('tr');
       const first = el('td');
       first.append(el('span', 'sym', a.symbol || '?'));
       first.append(el('span', 'sub', (a.name || '').slice(0, 34)));
+      first.append(bridgeBadge(a.bridge));
       tr.append(first);
       const wt = el('td', 'num');
       wt.append(el('span', null, bpsTxt(a.weightedSpreadBps)));
@@ -918,7 +953,7 @@ async function loadRwaSpreads() {
 
       tr.className = 'rowopen';
       tr.tabIndex = 0;
-      const open = () => openRwaAsset(a.id, a.symbol, a.name);
+      const open = () => openRwaAsset(a.id, a.symbol, a.name, a.bridge);
       tr.onclick = open;
       tr.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } };
       tb.append(tr);
@@ -2191,7 +2226,7 @@ async function appendSpreadHistory(box, id, s) {
 
 // The detail that justifies the whole track: a tokenised equity resolved back to
 // the company that issued the shares, including its SEC filing id.
-async function openRwaAsset(id, symbol, name) {
+async function openRwaAsset(id, symbol, name, bridgeHint) {
   openModal(symbol || name || 'Asset', name || 'tokenised real world asset', (b) => {
     b.append(el('p', 'skel', 'loading'));
   });
@@ -2236,7 +2271,17 @@ async function openRwaAsset(id, symbol, name) {
       const spreadHead = el('h4', 'msub', heading);
       attachSource(spreadHead, quoteProv);
       wrap.append(spreadHead);
-      if (s.tradableSpreadBps != null) wrap.append(spreadHeadline(s, r.provenance));
+      if (s.tradableSpreadBps != null) {
+        wrap.append(spreadHeadline(s, r.provenance));
+        const bridge = s.bridge || bridgeHint || null;
+        if (bridge && bridge.text) {
+          const line = el('p', 'bridgeline');
+          line.append(bridgeBadge(bridge));
+          line.append(el('span', 'bridgetext', bridge.text));
+          citeSource(line, quoteProv);
+          wrap.append(line);
+        }
+      }
       const histSlot = el('div');
       wrap.append(histSlot);
       appendSpreadHistory(histSlot, id, s);

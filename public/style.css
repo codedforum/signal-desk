@@ -588,6 +588,24 @@ button#f-reset{background:var(--bg-2);color:var(--ink-2);border:1px solid var(--
 .tagband-unusually-wide{color:var(--orange);border-color:rgba(249,115,22,.34)}
 .tagband-unusually-tight{color:var(--ink-2);border-color:var(--line-2)}
 .tagband-same-chain{color:var(--up);border-color:rgba(34,197,94,.45)}
+.bridgesum{margin:0 0 12px;font-size:12.5px;line-height:1.55;color:var(--ink-2);overflow-wrap:anywhere}
+.bridgesum .srcchips{display:inline-flex}
+.bridgebadge{display:inline-block;margin-top:4px;font-family:var(--mono);font-size:9.5px;
+  letter-spacing:.04em;text-transform:uppercase;border-radius:5px;padding:2px 6px;line-height:1.4;
+  white-space:nowrap;border:1px solid var(--line-2);color:var(--ink-3);vertical-align:middle}
+.bridge-same-chain{color:var(--up);border-color:rgba(34,197,94,.45)}
+.bridge-cross-chain{color:var(--orange);border-color:rgba(249,115,22,.45)}
+.bridge-closed-venue{color:var(--ink-2);border-color:var(--line-2)}
+.bridge-unknown{color:var(--ink-3);border-color:var(--line)}
+.bridgeline{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;margin:0 0 8px;
+  font-size:13px;line-height:1.55;color:var(--ink-2)}
+.bridgeline .bridgebadge{margin-top:0;flex:0 0 auto}
+.bridgeline .bridgetext{flex:1 1 12em;min-width:0}
+@media (max-width:390px){
+  .bridgesum{font-size:12px}
+  .bridgeline{font-size:12.5px;gap:6px}
+  .bridgebadge{font-size:9px;padding:2px 5px;white-space:normal}
+}
 .tbl td .tagband{margin-top:3px}
 .tagcheap{display:inline-block;font-family:var(--mono);font-size:10px;letter-spacing:.08em;
   text-transform:uppercase;color:var(--up);border:1px solid rgba(34,197,94,.42);

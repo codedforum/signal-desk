@@ -20,7 +20,7 @@ const trackrecord = require('./lib/trackrecord');
 const backtest = require('./lib/backtest');
 const brain = require('./lib/brain');
 const { PlatformMap } = require('./lib/platform');
-const { num, usdQuote, rwaAssetRow, spreadBoard, withChains } = require('./lib/board');
+const { num, usdQuote, rwaAssetRow, spreadBoard, withChains, bridgeOf } = require('./lib/board');
 
 const app = express();
 const PORT = process.env.PORT || 3131;
@@ -540,6 +540,7 @@ app.get('/api/rwa/asset/:id', safe(async (req, res) => {
     // asset, and it costs no extra call to report it.
     spread: spread && {
       ...spread,
+      bridge: bridgeOf(spread.tradableCheapest, spread.tradableDearest),
       // The same reading the board carries, so the modal and the leaderboard
       // never disagree about whether today is wide for this asset.
       history: history.verdict(
@@ -576,7 +577,13 @@ app.get('/api/rwa/spreads', safe(async (req, res) => {
     r.history = history.verdict(past, r.weightedSpreadBps);
   }
 
-  res.json({ ...board, historyWindowDays: HISTORY_WINDOW_DAYS, usage: cmc.usage(), provenance });
+  res.json({
+    ...board,
+    bridgeSummary: board.bridgeSummary,
+    historyWindowDays: HISTORY_WINDOW_DAYS,
+    usage: cmc.usage(),
+    provenance,
+  });
 }));
 
 // The series behind that verdict, for one asset.
