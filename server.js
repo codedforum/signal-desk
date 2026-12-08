@@ -16,6 +16,7 @@ const signal = require('./lib/signal');
 const { wrapperSpread } = require('./lib/spread');
 const { isServed } = require('./lib/served');
 const history = require('./lib/history');
+const trackrecord = require('./lib/trackrecord');
 const brain = require('./lib/brain');
 const { PlatformMap } = require('./lib/platform');
 const { num, usdQuote, rwaAssetRow, spreadBoard, withChains } = require('./lib/board');
@@ -33,6 +34,9 @@ const HIGHLIGHT = (process.env.HIGHLIGHT_CHAINS || 'base,solana,fogo,robinhood,x
 // be able to say later whether today was unusual, so it starts on boot.
 const hist = new history.SpreadHistory(
   process.env.HISTORY_FILE || path.join(__dirname, 'data', 'spread-history.jsonl'));
+// Sample file for review when the recorder has not run here. The snapshot
+// timer keeps writing to hist either way. Timestamps are shifted on read.
+const TRACK_FIXTURE = process.env.TRACK_RECORD_FIXTURE === '1';
 const HISTORY_WINDOW_DAYS = Math.min(
   Number(process.env.HISTORY_WINDOW_DAYS) || 30, history.RETAIN_DAYS);
 // Matched to the upstream cache TTL, so a snapshot costs the two calls it
@@ -587,6 +591,88 @@ app.get('/api/rwa/spread-history/:id', safe(async (req, res) => {
     points: series.length,
     data: series,
   });
+}));
+
+function trackMeta() {
+  const meta = { source: trackrecord.SOURCE };
+  if (TRACK_FIXTURE) {
+    meta.synthetic = true;
+    meta.banner = trackrecord.BANNER;
+  }
+  return meta;
+}
+
+function trackStore(now) {
+  if (!TRACK_FIXTURE) return hist;
+  return trackrecord.shiftedHistory(
+    path.join(__dirname, 'fixtures', 'spread-history.sample.jsonl'), now);
+}
+
+async function trackNames() {
+  const names = {};
+  try {
+    const board = await spreadBoard(50, platforms);
+    if (board && board.ok && Array.isArray(board.data)) {
+      for (const row of board.data) {
+        if (row && row.id != null && row.name) names[row.id] = row.name;
+      }
+    }
+  } catch { /* the history still answers when the live board does not */ }
+  return names;
+}
+
+// Whole recorded window, one row per asset on the latest snapshot.
+app.get('/api/rwa/track-record', safe(async (_req, res) => {
+  const now = Math.floor(Date.now() / 1000);
+  const names = await trackNames();
+  const assets = trackrecord.overview(trackStore(now), names, now);
+  res.json({ ok: true, ...trackMeta(), now, assets });
+}));
+
+app.get('/api/rwa/track-record/:id', safe(async (req, res) => {
+  const now = Math.floor(Date.now() / 1000);
+  const store = trackStore(now);
+  const since = now - history.RETAIN_DAYS * history.DAY;
+  const series = store.series(req.params.id, since).filter((p) => p.t <= now);
+  const summary = trackrecord.summarise(series, now);
+  const data = trackrecord.downsample(series, trackrecord.DETAIL_MAX_POINTS);
+  const names = await trackNames();
+  const id = req.params.id;
+  res.json({
+    ok: true,
+    ...trackMeta(),
+    now,
+    id,
+    name: names[id] || names[Number(id)] || `Asset ${id}`,
+    summary,
+    points: data.length,
+    data,
+  });
+}));
+
+function sendTrackExport(res, rows, asCsv, now) {
+  const meta = trackMeta();
+  res.set('X-Source', meta.source);
+  if (meta.synthetic) {
+    res.set('X-Synthetic', 'true');
+    res.set('X-Banner', meta.banner);
+  }
+  if (asCsv) {
+    res.set('Content-Type', 'text/csv; charset=utf-8');
+    res.send(trackrecord.toCsv(rows));
+    return;
+  }
+  res.json({ ok: true, ...meta, now, rows });
+}
+
+app.get('/api/rwa/track-record-export.json', safe(async (_req, res) => {
+  const now = Math.floor(Date.now() / 1000);
+  sendTrackExport(res, trackrecord.recordedRows(trackStore(now), now), false, now);
+}));
+
+app.get('/api/rwa/track-record-export.csv', safe(async (_req, res) => {
+  const now = Math.floor(Date.now() / 1000);
+  sendTrackExport(res, trackrecord.recordedRows(trackStore(now), now), true, now);
 }));
 
 app.get('/api/rwa/issuers', safe(async (_req, res) => {
