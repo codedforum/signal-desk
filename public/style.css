@@ -712,3 +712,46 @@ button#f-reset{background:var(--bg-2);color:var(--ink-2);border:1px solid var(--
 @media (prefers-reduced-motion:reduce){
   #rwatab-record,#rwatab-record *{animation:none!important;transition:none!important}
 }
+
+/* Backtest of the unusually wide flag. Sits under the track record. */
+.btsec{margin-top:22px;padding-top:16px;border-top:1px solid var(--line);min-width:0}
+.btsec>.subhead{margin-top:0}
+.btsec h4.subhead{margin:16px 0 8px;font-size:13px}
+#rwa-backtest-banner[hidden]{display:none}
+#rwa-backtest-source{margin:2px 0 8px}
+#rwa-backtest-source:empty{display:none}
+#rwa-backtest-source .srcchips{margin-left:0}
+.btcaveat{color:var(--ink-2)}
+.btoverall{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin:0 0 4px}
+.btcard{min-width:0;padding:12px 12px 14px;border:1px solid var(--line);border-radius:var(--r);background:var(--bg-2)}
+.btlabel{margin:0;font-family:var(--mono);font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3)}
+.btrate{margin:6px 0 0;font-family:var(--mono);font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.02em;line-height:1.2;overflow-wrap:anywhere}
+.btrate.btquiet{font-size:15px;font-weight:600;color:var(--ink-2)}
+.btmeta,.btsay{margin:8px 0 0;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.btmeta{color:var(--ink-3)}
+.btsay{color:var(--ink-2)}
+.bttable{min-width:32rem}
+.bttable th,.bttable td{white-space:normal}
+.bttable .sym{overflow-wrap:anywhere}
+.btmiss{margin:0 0 8px;border:1px solid var(--line);border-radius:var(--r);background:var(--bg-2);min-width:0}
+.btmiss summary{min-height:44px;padding:10px 12px;cursor:pointer;font-size:13.5px;font-weight:700;line-height:1.35}
+.btmiss summary:focus{outline:none}
+.btmiss summary:focus-visible{outline:2px solid var(--orange);outline-offset:2px}
+.btmiss .hint{margin:0;padding:0 12px 12px}
+.btmissh{margin:0 12px 6px;font-family:var(--mono);font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)}
+.btmissul{margin:0;padding:0 14px 12px 28px;color:var(--ink-2);font-size:12.5px;line-height:1.45}
+.btmissul li{margin:0 0 6px;overflow-wrap:anywhere}
+.btmissul li:last-child{margin-bottom:0}
+@media (max-width:420px){
+  .btsec{margin-top:18px;padding-top:14px}
+  .btcard{padding:10px 10px 12px}
+  .btrate{font-size:20px}
+}
+@media (min-width:900px){
+  .btoverall{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+  .bttable{min-width:0}
+  .bttable td.num,.bttable th.num{white-space:nowrap}
+}
+@media (min-width:1200px){
+  .btcard{padding:14px 16px 16px}
+}

@@ -308,6 +308,42 @@
           <a class="trackdl" href="api/rwa/track-record-export.json" download="rwa-track-record.json">Download JSON</a>
         </div>
       </div>
+
+      <section class="btsec" id="rwa-backtest" aria-labelledby="rwa-backtest-title">
+        <h3 class="subhead" id="rwa-backtest-title">Backtest</h3>
+        <p class="hint" id="rwa-backtest-lead">Whether a reading flagged unusually wide was back at or below that asset's own median after 1 hour, 6 hours and 24 hours. A rate is shown only after 5 resolved events.</p>
+        <div id="rwa-backtest-banner" class="trackbanner" role="status" hidden></div>
+        <div id="rwa-backtest-source"></div>
+        <p class="hint btcaveat" id="rwa-backtest-caveat">This is a descriptive statistic over a short window, not a trading signal and not financial advice.</p>
+        <p class="hint" id="rwa-backtest-status" role="status" hidden></p>
+        <div id="rwa-backtest-overall-block" hidden>
+          <h4 class="subhead" id="rwa-backtest-overall-title">Overall</h4>
+          <div id="rwa-backtest-overall" class="btoverall"></div>
+        </div>
+        <div id="rwa-backtest-assets-wrap" hidden>
+          <h4 class="subhead" id="rwa-backtest-assets-title">By asset</h4>
+          <p class="hint">Hit rate by asset. A cell says not enough events until that asset has 5 resolved flags at that horizon.</p>
+          <div class="tablewrap">
+            <table class="tbl bttable" id="rwa-backtest-table">
+              <caption class="vh">Hit rate by asset at 1 hour, 6 hours and 24 hours</caption>
+              <thead><tr>
+                <th scope="col">Asset</th>
+                <th scope="col" class="num">Events</th>
+                <th scope="col" class="num">1h</th>
+                <th scope="col" class="num">6h</th>
+                <th scope="col" class="num">24h</th>
+              </tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+        <div id="rwa-backtest-misses" hidden>
+          <h4 class="subhead" id="rwa-backtest-misses-title">Misses</h4>
+          <p class="hint">A miss is a flagged reading that was still above the median of the readings before it. Open a horizon to see each one.</p>
+          <div id="rwa-backtest-miss-list"></div>
+        </div>
+        <p class="hint" id="rwa-backtest-method" hidden></p>
+      </section>
     </div>
 
     <!-- ISSUERS -->

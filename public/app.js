@@ -809,6 +809,7 @@ function checkAlerts(quotes) {
 let rwaLoaded = false;
 let rwaTypeSel = '';
 let trackLoaded = false;
+let backtestLoaded = false;
 let trackSeq = 0;
 let trackDrawn = null;
 let trackPaint = 0;
@@ -828,6 +829,7 @@ function rwaTab(name) {
   if (name === 'sectors') loadRwaSectors();
   if (name === 'record') {
     loadTrackRecord();
+    loadBacktest();
     const host = $('#rwa-record-chart');
     if (trackDrawn && host) paintTrackChart(host, trackDrawn);
   }
@@ -1620,6 +1622,291 @@ async function fillTrackLatest() {
     const cell = tr.querySelector('[data-k="latest"]');
     if (hit && cell) cell.textContent = bpsTxt(hit.v);
   });
+}
+
+// The backtest endpoint already withholds a rate below 5 resolved events.
+// The screen prints that result, including a comparison whose difference is 0.
+const BT_HOURS = [1, 6, 24];
+
+function btRateNumber(v) {
+  return typeof v === 'number' && isFinite(v);
+}
+
+function btRateTxt(v) {
+  if (v === 'not enough events' || !btRateNumber(v)) return 'not enough events';
+  return (v * 100).toFixed(1) + '%';
+}
+
+function btHorizon(row, hours) {
+  const list = row && Array.isArray(row.horizons) ? row.horizons : [];
+  for (const h of list) {
+    if (h && h.hours === hours) return h;
+  }
+  return null;
+}
+
+function btHourLabel(hours) {
+  return hours === 1 ? '1 hour' : hours + ' hours';
+}
+
+function btCounts(h) {
+  const events = Number(h.events) || 0;
+  const resolved = Number(h.resolved) || 0;
+  const reverted = Number(h.reverted) || 0;
+  const unresolved = Number(h.unresolved) || 0;
+  return reverted + ' reverted of ' + resolved + ' resolved. '
+    + events + (events === 1 ? ' event, ' : ' events, ')
+    + unresolved + ' unresolved.';
+}
+
+function btIntervalTxt(w) {
+  if (!w || !btRateNumber(w.low) || !btRateNumber(w.high)) return '';
+  return (w.low * 100).toFixed(1) + '% to ' + (w.high * 100).toFixed(1) + '%';
+}
+
+function btComparison(h) {
+  const text = h && h.difference && typeof h.difference.text === 'string' ? h.difference.text.trim() : '';
+  if (!text || text === 'not enough events') {
+    return 'Not enough events to compare flagged readings with ordinary ones.';
+  }
+  return text;
+}
+
+function btBaseline(base) {
+  if (!base) return 'No baseline in this response.';
+  const resolved = Number(base.resolved) || 0;
+  const reverted = Number(base.reverted) || 0;
+  const counts = reverted + ' reverted of ' + resolved + ' resolved';
+  if (!btRateNumber(base.hitRate)) return 'Ordinary readings: not enough events, ' + counts + '.';
+  return 'Ordinary readings reverted at ' + btRateTxt(base.hitRate) + ', ' + counts + '.';
+}
+
+function btMissLine(m) {
+  const when = trackWhen(m && m.time);
+  const thenBps = bpsTxt(m && m.spreadThen);
+  const laterBps = bpsTxt(m && m.spreadAtHorizon);
+  return when + '. Spread ' + thenBps + ' at the flag, ' + laterBps + ' at the horizon.';
+}
+
+function showBacktestBanner(payload) {
+  const box = $('#rwa-backtest-banner');
+  if (!box) return;
+  const on = !!(payload && (payload.synthetic === true || payload.synthetic === 'true'));
+  box.textContent = '';
+  box.hidden = !on;
+  if (!on) return;
+  box.append(el('strong', null, 'Synthetic sample data'));
+}
+
+function mountBacktestSource(source) {
+  const node = $('#rwa-backtest-source');
+  if (!node) return;
+  node.textContent = '';
+  if (typeof window.sourceChip !== 'function') return;
+  let items = trackProvenance(source);
+  if (!items.length) items = [{ endpoint: '/v5/real-world-assets/quotes/latest' }];
+  const chip = window.sourceChip(items);
+  if (chip) node.append(chip);
+}
+
+function setBacktestCaveat(text) {
+  const node = $('#rwa-backtest-caveat');
+  if (!node) return;
+  if (typeof text === 'string' && text.trim()) node.textContent = text.trim();
+  node.hidden = false;
+}
+
+function renderBacktestOverall(overall) {
+  const block = $('#rwa-backtest-overall-block');
+  const host = $('#rwa-backtest-overall');
+  if (!block || !host) return;
+  host.textContent = '';
+  block.hidden = false;
+  for (const hours of BT_HOURS) {
+    const found = btHorizon(overall, hours);
+    const card = el('article', 'btcard');
+    card.append(el('h5', 'btlabel', btHourLabel(hours)));
+    if (!found) {
+      card.append(el('p', 'btrate btquiet', 'not enough events'));
+      card.append(el('p', 'btmeta', 'This horizon was not in the response.'));
+      host.append(card);
+      continue;
+    }
+    const quiet = !btRateNumber(found.hitRate);
+    card.append(el('p', quiet ? 'btrate btquiet' : 'btrate', btRateTxt(found.hitRate)));
+    card.append(el('p', 'btmeta', btCounts(found)));
+    const band = btIntervalTxt(found.wilson95);
+    card.append(el('p', 'btmeta', band
+      ? '95% Wilson interval ' + band + '.'
+      : 'No 95% interval until 5 events resolve.'));
+    if (btRateNumber(found.medianChangeBps)) {
+      card.append(el('p', 'btmeta', 'Median change ' + bpsTxt(found.medianChangeBps, true) + '.'));
+    }
+    card.append(el('p', 'btsay', btComparison(found)));
+    card.append(el('p', 'btmeta', btBaseline(found.baseline)));
+    host.append(card);
+  }
+}
+
+function renderBacktestAssets(assets) {
+  const wrap = $('#rwa-backtest-assets-wrap');
+  const tb = $('#rwa-backtest-table tbody');
+  if (!wrap || !tb) return;
+  tb.textContent = '';
+  wrap.hidden = false;
+  const list = Array.isArray(assets) ? assets : [];
+  if (!list.length) {
+    const tr = el('tr');
+    const td = el('td', 'skel', 'No assets are in this window.');
+    td.colSpan = 5;
+    tr.append(td);
+    tb.append(tr);
+    return;
+  }
+  for (const row of list) {
+    const tr = el('tr');
+    const name = row.name || (row.id == null ? 'Asset' : 'Asset ' + row.id);
+    const nameTd = el('td');
+    nameTd.append(el('span', 'sym', name));
+    tr.append(nameTd);
+    tr.append(el('td', 'num', countTxt(row.events)));
+    for (const hours of BT_HOURS) {
+      const h = btHorizon(row, hours);
+      const td = el('td', 'num');
+      if (!h) {
+        td.append(el('span', null, 'n/a'));
+        td.append(el('span', 'sub', 'not in this response'));
+      } else {
+        td.append(el('span', null, btRateTxt(h.hitRate)));
+        td.append(el('span', 'sub', (Number(h.reverted) || 0) + ' reverted, ' + (Number(h.resolved) || 0) + ' resolved'));
+      }
+      tr.append(td);
+    }
+    tb.append(tr);
+  }
+}
+
+function btMissDetails(label, h) {
+  const misses = h && Array.isArray(h.misses) ? h.misses : [];
+  const d = el('details', 'btmiss');
+  const sum = el('summary');
+  sum.tabIndex = 0;
+  sum.textContent = label + ', ' + misses.length + (misses.length === 1 ? ' miss' : ' misses');
+  d.append(sum);
+  if (!misses.length) {
+    const resolved = h ? Number(h.resolved) || 0 : 0;
+    const text = !h
+      ? 'This horizon was not in the response.'
+      : resolved > 0
+        ? 'None. Each resolved flag was at or below the median from the readings before it.'
+        : 'None. This horizon has no resolved flag.';
+    d.append(el('p', 'hint', text));
+    return d;
+  }
+  const ul = el('ul', 'btmissul');
+  for (const m of misses) ul.append(el('li', null, btMissLine(m)));
+  d.append(ul);
+  return d;
+}
+
+function renderBacktestMisses(payload) {
+  const box = $('#rwa-backtest-misses');
+  const list = $('#rwa-backtest-miss-list');
+  if (!box || !list) return;
+  list.textContent = '';
+  box.hidden = false;
+  const overall = payload && payload.overall;
+  for (const hours of BT_HOURS) {
+    list.append(btMissDetails(btHourLabel(hours), btHorizon(overall, hours)));
+  }
+  const assets = payload && Array.isArray(payload.assets) ? payload.assets : [];
+  const withMiss = assets.filter((a) => BT_HOURS.some((hours) => {
+    const h = btHorizon(a, hours);
+    return h && Array.isArray(h.misses) && h.misses.length;
+  }));
+  list.append(el('p', 'hint', withMiss.length
+    ? 'Misses by asset follow. An asset with none is left out of this list.'
+    : 'No asset has a miss in this window.'));
+  for (const a of withMiss) {
+    const name = a.name || (a.id == null ? 'Asset' : 'Asset ' + a.id);
+    let n = 0;
+    for (const hours of BT_HOURS) {
+      const h = btHorizon(a, hours);
+      n += h && Array.isArray(h.misses) ? h.misses.length : 0;
+    }
+    const d = el('details', 'btmiss');
+    const sum = el('summary');
+    sum.tabIndex = 0;
+    sum.textContent = name + ', ' + n + (n === 1 ? ' miss' : ' misses');
+    d.append(sum);
+    for (const hours of BT_HOURS) {
+      const h = btHorizon(a, hours);
+      const misses = h && Array.isArray(h.misses) ? h.misses : [];
+      if (!misses.length) continue;
+      d.append(el('p', 'btmissh', btHourLabel(hours)));
+      const ul = el('ul', 'btmissul');
+      for (const m of misses) ul.append(el('li', null, btMissLine(m)));
+      d.append(ul);
+    }
+    list.append(d);
+  }
+}
+
+function backtestStatus(payload) {
+  const status = $('#rwa-backtest-status');
+  if (!status) return;
+  const horizons = payload && payload.overall && Array.isArray(payload.overall.horizons)
+    ? payload.overall.horizons : [];
+  const anyRate = horizons.some((h) => h && btRateNumber(h.hitRate));
+  if (anyRate) {
+    status.hidden = true;
+    status.textContent = '';
+    return;
+  }
+  status.hidden = false;
+  status.textContent = 'Not enough events. A hit rate, its interval, and the comparison with ordinary readings each wait for 5 resolved flags.';
+}
+
+async function loadBacktest() {
+  if (backtestLoaded) return;
+  backtestLoaded = true;
+  const sec = $('#rwa-backtest');
+  const status = $('#rwa-backtest-status');
+  if (sec) sec.setAttribute('aria-busy', 'true');
+  if (status) {
+    status.hidden = false;
+    status.textContent = 'Reading the backtest.';
+  }
+  let payload = null;
+  try {
+    payload = await fetch('api/rwa/backtest').then((x) => x.json());
+  } catch {
+    payload = null;
+  }
+  if (sec) sec.setAttribute('aria-busy', 'false');
+  if (!payload || payload.ok === false) {
+    backtestLoaded = false;
+    if (status) {
+      status.hidden = false;
+      status.textContent = payload && typeof payload.error === 'string' && payload.error.trim()
+        ? payload.error.trim()
+        : 'The backtest could not be read.';
+    }
+    return;
+  }
+  showBacktestBanner(payload);
+  mountBacktestSource(payload.source);
+  setBacktestCaveat(payload.caveat);
+  renderBacktestOverall(payload.overall);
+  renderBacktestAssets(payload.assets);
+  renderBacktestMisses(payload);
+  const method = $('#rwa-backtest-method');
+  if (method) {
+    const text = typeof payload.method === 'string' ? payload.method.trim() : '';
+    method.hidden = !text;
+    method.textContent = text;
+  }
+  backtestStatus(payload);
 }
 
 addEventListener('resize', () => {
