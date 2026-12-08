@@ -33,10 +33,10 @@ global.fetch = async (url) => {
     data = [{ id: 'keep-1', secret: 'hide-secret', api_key: SECRET, note: 'Q'.repeat(5000) }];
   } else {
     data = [
-      { id: 'q1', name: 'alpha', secret: 'hide-secret' },
+      { id: 'q1', name: 'alpha', secret: 'hide-secret', tokenized_market_cap: 123456, tokens: [{ symbol: 'TKN' }] },
       { id: 'q2', name: 'beta', token: 'hide-token' },
       { id: 'q3', name: 'gamma', authorization: 'hide-auth' },
-      { id: 'q4-drop', name: 'delta' },
+      { id: 'q4-drop', name: 'delta', },
     ];
   }
   return {
@@ -67,6 +67,7 @@ global.fetch = async (url) => {
   ok(listed.meta && !String(listed.meta.params).includes(SECRET), 'a key placed in the query is stripped from params');
   const listedEv = cmc.evidence().find((e) => e.endpoint === '/v1/cryptocurrency/listings/latest');
   ok(listedEv && typeof listedEv.excerpt === 'string' && listedEv.excerpt.length <= 2000, 'excerpt is capped at 2000 characters');
+  ok(quoteEv && quoteEv.excerpt.includes('tokenized_market_cap') && quoteEv.excerpt.includes('"tokens"'), 'tokenised RWA fields are not mistaken for credentials');
   ok(listedEv && listedEv.excerpt.includes('keep-1') && !listedEv.excerpt.includes('hide-secret') && !listedEv.excerpt.includes(SECRET), 'a capped excerpt still drops secret-named fields');
 
   const global = await cmc.call('/v1/global-metrics/quotes/latest?convert=USD', { name: 'prov:global' });

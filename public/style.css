@@ -618,3 +618,48 @@ button#f-reset{background:var(--bg-2);color:var(--ink-2);border:1px solid var(--
 .isscard.empty{opacity:.62}
 .isscard.empty .sub{color:var(--ink-3);font-style:italic}
 .isscard.empty:hover{opacity:1}
+
+/* Provenance chip and the call it opens. */
+.srcchips{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px;
+  margin-left:6px;vertical-align:middle;max-width:100%}
+.isscard > .srcchips,.rwacard > .srcchips{flex:none;align-self:center}
+.srcchip{appearance:none;-webkit-appearance:none;font-family:var(--mono);font-size:11px;
+  font-weight:500;letter-spacing:0;text-transform:none;line-height:1.3;
+  color:var(--ink-3);background:var(--bg-2);border:1px solid var(--line);
+  border-radius:999px;padding:1px 6px;margin:0;min-height:0;cursor:pointer;
+  vertical-align:baseline;filter:none;
+  transition:color .18s var(--ease),border-color .18s var(--ease)}
+.srcchip:hover{color:var(--ink-2);border-color:var(--line-2);filter:none}
+.srcchip:active{transform:none;filter:none}
+.srcchip:focus{outline:none}
+.srcchip:focus-visible{outline:2px solid var(--orange);outline-offset:2px}
+.tbl th .srcchip,.tbl td .srcchip{font-size:11px}
+
+.src-backdrop{position:fixed;inset:0;z-index:80;background:rgba(4,5,7,.72);backdrop-filter:blur(3px)}
+.src-dialog{position:fixed;z-index:81;left:50%;top:50%;transform:translate(-50%,-50%);
+  width:min(560px,92vw);max-height:min(86vh,720px);overflow:auto;
+  background:var(--panel-2);border:1px solid var(--line-2);border-radius:16px;
+  padding:20px 22px 18px;box-shadow:0 18px 50px -18px rgba(0,0,0,.85)}
+@media (max-width:390px){
+  .src-dialog{width:92vw;padding:16px 14px 14px;max-height:86vh}
+}
+.src-dialog[hidden],.src-backdrop[hidden]{display:none}
+#src-dialog-title{margin:0 40px 2px 0;font-size:18px;font-weight:800;letter-spacing:-.02em;line-height:1.25}
+.src-x{position:absolute;top:12px;right:12px;width:34px;height:34px;min-height:34px;padding:0;
+  border-radius:50%;background:var(--bg-2);color:var(--ink-3);border:1px solid var(--line-2);
+  font-size:20px;line-height:1;display:grid;place-items:center;filter:none}
+.src-x:hover{color:var(--ink);filter:none}
+.src-x:active{transform:none;filter:none}
+.src-x:focus{outline:none}
+.src-x:focus-visible,.src-dialog a:focus-visible{outline:2px solid var(--orange);outline-offset:2px}
+.srcmeta{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 12px;margin:14px 0 0;
+  font-family:var(--mono);font-size:11px}
+.srcmeta dt{margin:0;color:var(--ink-3)}
+.srcmeta dd{margin:0;color:var(--ink);word-break:break-word}
+.srcsub{margin:16px 0 0;font-size:12px;font-weight:700;letter-spacing:.04em;color:var(--ink-2)}
+.srcexcerpt{margin:8px 0 0;padding:10px 12px;font-family:var(--mono);font-size:11px;
+  line-height:1.5;color:var(--ink-2);background:var(--bg);border:1px solid var(--line);
+  border-radius:8px;white-space:pre;overflow:auto;max-height:min(42vh,320px)}
+@media (prefers-reduced-motion:reduce){
+  .srcchip,.src-x,.src-backdrop,.src-dialog{animation:none;transition:none}
+}

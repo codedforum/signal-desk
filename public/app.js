@@ -31,6 +31,306 @@ let SIGNAL = null;
 let LISTINGS = [];
 let CHAINS = [];
 
+/* ===================== source chip (CMC call behind a figure) ===================== */
+
+function asProvList(items) {
+  const raw = Array.isArray(items) ? items : (items && typeof items === 'object' ? [items] : []);
+  return raw.filter((p) => p && typeof p === 'object' && p.endpoint);
+}
+
+function endpointPath(endpoint) {
+  return String(endpoint || '').split('?')[0].replace(/\/+$/, '');
+}
+
+function provEnding(items, suffix) {
+  const list = asProvList(items);
+  if (!suffix) return list;
+  return list.filter((p) => endpointPath(p.endpoint).endsWith(suffix));
+}
+
+function shortEndpoint(endpoint) {
+  let path = endpointPath(endpoint).replace(/^\/+/, '').replace(/^v\d+\//, '');
+  if (path === 'real-world-assets/issuers') return 'rwa/issuer';
+  path = path.replace(/^real-world-assets\//, 'rwa/');
+  path = path.replace(/^cryptocurrency\//, '');
+  path = path.replace(/\/latest$/, '').replace(/\/list$/, '');
+  return path || 'source';
+}
+
+function formatFetched(iso) {
+  const d = new Date(iso);
+  if (!iso || Number.isNaN(d.getTime())) return 'unknown';
+  let zone = '';
+  try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch { zone = ''; }
+  let shown = '';
+  try {
+    shown = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'long' }).format(d);
+  } catch {
+    shown = d.toLocaleString();
+  }
+  if (zone && shown.indexOf(zone) === -1) return shown + ' (' + zone + ')';
+  return shown;
+}
+
+function readLabel(item) {
+  if (!item || !item.cached) return 'live';
+  const ms = Number(item.ageMs);
+  if (!Number.isFinite(ms) || ms < 0) return 'cached';
+  if (ms < 1000) return 'cached, under 1s old';
+  const sec = Math.round(ms / 1000);
+  if (sec < 60) return 'cached, ' + sec + 's old';
+  const min = Math.floor(sec / 60);
+  const rem = sec % 60;
+  return rem ? 'cached, ' + min + 'm ' + rem + 's old' : 'cached, ' + min + 'm old';
+}
+
+function statusLabel(item) {
+  const code = item && item.status != null && item.status !== '' ? String(item.status) : 'n/a';
+  if (item && item.verdict && item.verdict !== 'ok') return code + ', ' + item.verdict;
+  return code;
+}
+
+function prettyExcerpt(text) {
+  try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; }
+}
+
+let srcOpener = null;
+let srcSeq = 0;
+
+function setSourceInert(on) {
+  for (const node of document.body.children) {
+    if (!node || node.id === 'src-dialog' || node.id === 'src-backdrop') continue;
+    if (on) node.setAttribute('inert', '');
+    else node.removeAttribute('inert');
+  }
+}
+
+function sourceFocusable(root) {
+  return [...root.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled])')]
+    .filter((n) => !n.closest('[hidden]'));
+}
+
+function closeSourceDialog() {
+  const dialog = $('#src-dialog');
+  const back = $('#src-backdrop');
+  if (!dialog || dialog.hidden) return;
+  srcSeq += 1;
+  dialog.hidden = true;
+  if (back) back.hidden = true;
+  setSourceInert(false);
+  const backTo = srcOpener;
+  srcOpener = null;
+  const modalOpen = $('#modal') && !$('#modal').hidden;
+  const sheetOpen = $('#more-sheet') && !$('#more-sheet').hidden;
+  document.body.style.overflow = (modalOpen || sheetOpen) ? 'hidden' : '';
+  if (backTo && document.contains(backTo) && typeof backTo.focus === 'function') backTo.focus();
+}
+
+function sourceField(dl, label, value) {
+  dl.append(el('dt', null, label));
+  dl.append(el('dd', null, value == null || value === '' ? 'n/a' : String(value)));
+}
+
+async function openSourceDialog(item, opener) {
+  const dialog = $('#src-dialog');
+  const back = $('#src-backdrop');
+  const body = $('#src-dialog-body');
+  if (!dialog || !body || !item || !item.endpoint) return;
+  const seq = ++srcSeq;
+  srcOpener = opener || (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+  const title = $('#src-dialog-title');
+  if (title) title.textContent = shortEndpoint(item.endpoint);
+  body.textContent = '';
+
+  const dl = el('dl', 'srcmeta');
+  sourceField(dl, 'Endpoint', item.endpoint);
+  sourceField(dl, 'Method', item.method ? String(item.method).toUpperCase() : 'n/a');
+  sourceField(dl, 'Params', item.params ? String(item.params) : 'none');
+  sourceField(dl, 'Fetched', formatFetched(item.fetchedAt));
+  sourceField(dl, 'Status', statusLabel(item));
+  sourceField(dl, 'Credits', item.credits == null || item.credits === '' ? 'n/a' : String(item.credits));
+  sourceField(dl, 'Fetch', readLabel(item));
+  body.append(dl);
+
+  body.append(el('h3', 'srcsub', 'Trimmed response'));
+  const pre = el('pre', 'srcexcerpt', 'Loading the trimmed response.');
+  pre.setAttribute('role', 'status');
+  pre.setAttribute('aria-live', 'polite');
+  pre.setAttribute('aria-busy', 'true');
+  body.append(pre);
+
+  const link = el('a', 'mlink', 'All recorded calls');
+  link.href = 'api/evidence';
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  body.append(link);
+
+  dialog.hidden = false;
+  if (back) back.hidden = false;
+  document.body.style.overflow = 'hidden';
+  setSourceInert(true);
+  const closer = $('#src-dialog-x');
+  if (closer) closer.focus();
+  else dialog.focus();
+
+  let excerpt = '';
+  let failed = false;
+  try {
+    const res = await fetch('api/evidence/one?endpoint=' + encodeURIComponent(item.endpoint));
+    if (!res.ok) failed = true;
+    else {
+      const payload = await res.json();
+      if (payload && payload.ok && payload.data && payload.data.excerpt) excerpt = String(payload.data.excerpt);
+    }
+  } catch {
+    failed = true;
+  }
+  if (seq !== srcSeq || dialog.hidden) return;
+  pre.setAttribute('aria-busy', 'false');
+  if (failed) pre.textContent = 'The trimmed response could not be loaded.';
+  else if (!excerpt) pre.textContent = 'No trimmed response is stored for this call.';
+  else pre.textContent = prettyExcerpt(excerpt);
+}
+
+// One chip per recorded call. Later views can pass a response provenance array.
+function sourceChip(provenanceItems) {
+  const wrap = el('span', 'srcchips');
+  for (const item of asProvList(provenanceItems)) {
+    const name = shortEndpoint(item.endpoint);
+    const b = el('button', 'srcchip', name);
+    b.type = 'button';
+    b.setAttribute('aria-haspopup', 'dialog');
+    b.setAttribute('aria-controls', 'src-dialog');
+    b.setAttribute('aria-label', 'Show the CoinMarketCap call behind this figure, ' + name);
+    b.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') e.stopPropagation();
+    });
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openSourceDialog(item, b);
+    });
+    wrap.append(b);
+  }
+  return wrap;
+}
+window.sourceChip = sourceChip;
+
+function attachSource(node, items) {
+  if (!node) return;
+  const chip = sourceChip(items);
+  if (!chip.childElementCount) return;
+  node.append(chip);
+}
+
+function clearSources(node) {
+  if (!node) return;
+  node.querySelectorAll('.srcchips').forEach((n) => n.remove());
+}
+
+function clearHeaderSources(table) {
+  if (!table || !table.tHead) return;
+  clearSources(table.tHead);
+}
+
+function attachHeaderSource(table, items) {
+  if (!table || !table.tHead || !table.tHead.rows[0]) return;
+  const row = table.tHead.rows[0];
+  const nums = [...row.cells].filter((c) => c.classList.contains('num'));
+  const targets = nums.length ? nums : [...row.cells].slice(0, 1);
+  const list = asProvList(items);
+  for (const th of targets) {
+    th.querySelectorAll('.srcchips').forEach((n) => n.remove());
+    if (list.length) th.append(sourceChip(list));
+  }
+}
+
+function detailStat(label, value, prov) {
+  const cell = el('div', 'mcell');
+  const lab = el('div', 'mcell-lab');
+  lab.append(el('span', 'mk', label));
+  attachSource(lab, prov);
+  cell.append(lab);
+  cell.append(el('span', 'mv', value));
+  return cell;
+}
+
+function ensureSourceDialog() {
+  let back = $('#src-backdrop');
+  if (!back) {
+    back = el('div', 'src-backdrop');
+    back.id = 'src-backdrop';
+    back.hidden = true;
+    document.body.append(back);
+  }
+  let dialog = $('#src-dialog');
+  if (!dialog) {
+    dialog = el('div', 'src-dialog');
+    dialog.id = 'src-dialog';
+    dialog.hidden = true;
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+    dialog.setAttribute('aria-labelledby', 'src-dialog-title');
+    document.body.append(dialog);
+  }
+  if (!dialog.getAttribute('role')) dialog.setAttribute('role', 'dialog');
+  if (!dialog.getAttribute('aria-modal')) dialog.setAttribute('aria-modal', 'true');
+  if (!dialog.getAttribute('aria-labelledby')) dialog.setAttribute('aria-labelledby', 'src-dialog-title');
+  if (!$('#src-dialog-x')) {
+    const closer = el('button', 'src-x', '\u00d7');
+    closer.type = 'button';
+    closer.id = 'src-dialog-x';
+    closer.setAttribute('aria-label', 'Close');
+    dialog.prepend(closer);
+  }
+  if (!$('#src-dialog-title')) {
+    const title = el('h2', null, 'Source');
+    title.id = 'src-dialog-title';
+    dialog.append(title);
+  }
+  if (!$('#src-dialog-body')) {
+    const body = el('div', 'src-body');
+    body.id = 'src-dialog-body';
+    dialog.append(body);
+  }
+}
+
+function initSourceDialog() {
+  ensureSourceDialog();
+  const dialog = $('#src-dialog');
+  const back = $('#src-backdrop');
+  const closer = $('#src-dialog-x');
+  if (!dialog || !closer) return;
+  dialog.tabIndex = -1;
+  closer.addEventListener('click', closeSourceDialog);
+  if (back) back.addEventListener('click', closeSourceDialog);
+  document.addEventListener('keydown', (e) => {
+    if (dialog.hidden) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeSourceDialog();
+      return;
+    }
+    if (e.key !== 'Tab') return;
+    const nodes = sourceFocusable(dialog);
+    if (!nodes.length) {
+      e.preventDefault();
+      dialog.focus();
+      return;
+    }
+    const first = nodes[0];
+    const last = nodes[nodes.length - 1];
+    const active = document.activeElement;
+    if (e.shiftKey && (active === first || active === dialog || !dialog.contains(active))) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && (active === last || !dialog.contains(active))) {
+      e.preventDefault();
+      first.focus();
+    }
+  }, true);
+}
+
 /* ======================= modal, toast, tape ========================= */
 
 let modalLast = null;   // element to restore focus to on close
@@ -533,6 +833,13 @@ async function loadRwaSpreads() {
   tb.innerHTML = '<tr><td colspan="6" class="skel">reading every wrapper in the universe</td></tr>';
   try {
     const r = await fetch('api/rwa/spreads?limit=50').then((x) => x.json());
+    const quoteProv = provEnding(r.provenance, '/quotes/latest');
+    const listProv = provEnding(r.provenance, '/assets/list');
+    const spreadTableEl = $('#rwa-spreads-table');
+    clearHeaderSources(spreadTableEl);
+    const spreadRow = spreadTableEl && spreadTableEl.tHead && spreadTableEl.tHead.rows[0];
+    if (spreadRow) attachSource(spreadRow.cells[0], listProv);
+    attachHeaderSource(spreadTableEl, quoteProv);
     tb.textContent = '';
     if (!r.ok || !r.data?.length) {
       tb.innerHTML = '<tr><td colspan="6" class="skel">'
@@ -546,6 +853,7 @@ async function loadRwaSpreads() {
     const big = el('div', 'spreadbig');
     big.append(el('strong', null, bpsTxt(widest.weightedSpreadBps)));
     big.append(el('span', 'mk', 'widest by volume, ' + (widest.symbol || '')));
+    attachSource(big, quoteProv);
     box.append(big);
     box.append(el('p', 'spreadsay',
       `${widest.name || widest.symbol} is the most dislocated asset once the venues are `
@@ -604,7 +912,7 @@ async function loadRwaSpreads() {
       tr.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } };
       tb.append(tr);
     }
-    note.textContent = `${r.ranked} of ${r.scanned} assets have two or more wrappers trading at once. `
+    const spreadNote = `${r.ranked} of ${r.scanned} assets have two or more wrappers trading at once. `
       + 'Weighted is the range the middle 80% of volume sits in, raw is the outright gap between '
       + 'the cheapest and dearest venue, and top venue is the share held by the single deepest one. '
       + 'Where those two columns diverge, the gap is resting on a venue almost nobody trades. '
@@ -625,6 +933,10 @@ async function loadRwaSpreads() {
         : '')
       + 'Venues carrying under $10,000 of 24h volume are left out of the ranking, because a price '
       + 'nobody trades drifts and stays drifted. Two API calls built this whole table.';
+    note.textContent = '';
+    attachSource(note, quoteProv);
+    attachSource(note, listProv);
+    note.append(document.createTextNode(spreadNote));
   } catch {
     tb.innerHTML = '<tr><td colspan="6" class="skel">offline</td></tr>';
   }
@@ -668,6 +980,8 @@ async function loadRwaAssets(type) {
   tb.innerHTML = '<tr><td colspan="5" class="skel">loading</td></tr>';
   try {
     const r = await fetch('api/rwa/assets?limit=60' + (type ? '&type=' + encodeURIComponent(type) : '')).then((x) => x.json());
+    const assetProv = provEnding(r.provenance, '/assets/list');
+    attachHeaderSource($('#rwa-assets-table'), assetProv);
     tb.textContent = '';
     if (!r.ok || !r.data?.length) {
       tb.innerHTML = '<tr><td colspan="5" class="skel">' + (r.verdict === 'plan' ? 'this endpoint needs a paid plan' : 'no assets returned') + '</td></tr>';
@@ -691,8 +1005,11 @@ async function loadRwaAssets(type) {
       tr.append(el('td', 'num', usd(a.tokenizedVolume24h)));
       tb.append(tr);
     }
-    note.textContent = `${r.data.length} shown of ${r.total} tokenised assets indexed${type ? ' in ' + type.replace(/_/g, ' ') : ''}. Tap a row for the registrant behind the token.`;
+    note.textContent = '';
+    attachSource(note, assetProv);
+    note.append(document.createTextNode(`${r.data.length} shown of ${r.total} tokenised assets indexed${type ? ' in ' + type.replace(/_/g, ' ') : ''}. Tap a row for the registrant behind the token.`));
   } catch {
+    clearHeaderSources($('#rwa-assets-table'));
     tb.innerHTML = '<tr><td colspan="5" class="skel">offline</td></tr>';
   }
 }
@@ -711,11 +1028,12 @@ const wrapName = (t) => t.issuer ? `${t.symbol || '?'} by ${t.issuer}` : (t.symb
 // A position size only used to turn a rate into a number a reader can feel.
 const NOTIONAL = 10000;
 
-function spreadHeadline(s) {
+function spreadHeadline(s, provenance) {
   const box = el('div', 'spreadhead');
   const big = el('div', 'spreadbig');
   big.append(el('strong', null, bpsTxt(s.tradableSpreadBps)));
   big.append(el('span', 'mk', 'cheapest to dearest'));
+  attachSource(big, provEnding(provenance, '/quotes/latest'));
   box.append(big);
   const cost = (s.tradableSpreadBps / 10000) * NOTIONAL;
   box.append(el('p', 'spreadsay',
@@ -739,7 +1057,7 @@ function spreadHeadline(s) {
 
 // Every row carries the issuer that minted it, so a price that looks wrong can
 // be followed straight to everything else that issuer has tokenised.
-function spreadTable(s) {
+function spreadTable(s, provenance) {
   const wrapEl = el('div', 'tablewrap');
   const t = el('table', 'tbl');
   const thead = el('thead'), hr = el('tr');
@@ -747,6 +1065,7 @@ function spreadTable(s) {
                 ['vs reference', 'num'], ['24h volume', 'num']];
   for (const [label, c] of cols) hr.append(el('th', c, label));
   thead.append(hr); t.append(thead);
+  attachHeaderSource(t, provEnding(provenance, '/quotes/latest'));
 
   const tb = el('tbody');
   s.rows.forEach((r, i) => {
@@ -991,25 +1310,24 @@ async function openRwaAsset(id, symbol, name) {
       return;
     }
     const a = r.data;
+    const quoteProv = provEnding(r.provenance, '/quotes/latest');
+    const infoProv = provEnding(r.provenance, '/info');
+    const priceProv = quoteProv.length ? quoteProv : infoProv;
+    const metaProv = infoProv.length ? infoProv : quoteProv;
     const cells = [
-      ['Tokenised price', usd(a.price)],
-      ['Tokenised cap', usd(a.tokenizedMarketCap)],
-      ['Tokenised volume', usd(a.tokenizedVolume24h)],
-      ['Type', (a.type || 'n/a').replace(/_/g, ' ')],
-      ['Rank', a.rank == null ? 'n/a' : '#' + a.rank],
-      ['Industry', a.industry || 'n/a'],
-      ['Founded', a.founded || 'n/a'],
-      ['Employees', a.employees ? Number(a.employees).toLocaleString() : 'n/a'],
-      ['SEC CIK', a.cik || 'n/a'],
+      ['Tokenised price', usd(a.price), priceProv],
+      ['Tokenised cap', usd(a.tokenizedMarketCap), priceProv],
+      ['Tokenised volume', usd(a.tokenizedVolume24h), priceProv],
+      ['Type', (a.type || 'n/a').replace(/_/g, ' '), priceProv],
+      ['Rank', a.rank == null ? 'n/a' : '#' + a.rank, priceProv],
+      ['Industry', a.industry || 'n/a', metaProv],
+      ['Founded', a.founded || 'n/a', metaProv],
+      ['Employees', a.employees ? Number(a.employees).toLocaleString() : 'n/a', metaProv],
+      ['SEC CIK', a.cik || 'n/a', metaProv],
     ];
     const wrap = el('div');
     const grid = el('div', 'mgrid');
-    for (const [k, v] of cells) {
-      const cell = el('div', 'mcell');
-      cell.append(el('span', 'mk', k));
-      cell.append(el('span', 'mv', v));
-      grid.append(cell);
-    }
+    for (const [k, v, prov] of cells) grid.append(detailStat(k, v, prov));
     wrap.append(grid);
 
     // One real world asset maps to many tokens, each minted by a named issuer
@@ -1021,24 +1339,30 @@ async function openRwaAsset(id, symbol, name) {
       const heading = s.count === 1
         ? 'The only tokenised version of this asset'
         : `Wrapper spread, ${s.count} tokenised versions ranked by price`;
-      wrap.append(el('h4', 'msub', heading));
-      if (s.tradableSpreadBps != null) wrap.append(spreadHeadline(s));
+      const spreadHead = el('h4', 'msub', heading);
+      attachSource(spreadHead, quoteProv);
+      wrap.append(spreadHead);
+      if (s.tradableSpreadBps != null) wrap.append(spreadHeadline(s, r.provenance));
       const histSlot = el('div');
       wrap.append(histSlot);
       appendSpreadHistory(histSlot, id, s);
-      wrap.append(spreadTable(s));
+      wrap.append(spreadTable(s, r.provenance));
       if (s.offScale?.length) {
         const names = s.offScale.map((t) =>
           `${t.symbol || '?'}${t.issuer ? ' by ' + t.issuer : ''} at ${px(t.price)}`).join(', ');
-        wrap.append(el('p', 'hint',
+        const off = el('p', 'hint',
           `${s.offScale.length} further ${s.offScale.length === 1 ? 'wrapper quotes' : 'wrappers quote'} `
           + 'a different unit of this asset, so ranking them beside the rest would be meaningless: '
-          + names + '. Gold is the usual reason, where one token is a gram and another a troy ounce.'));
+          + names + '. Gold is the usual reason, where one token is a gram and another a troy ounce.');
+        attachSource(off, quoteProv);
+        wrap.append(off);
       }
       if (s.unpriced > 0) {
-        wrap.append(el('p', 'hint',
+        const quiet = el('p', 'hint',
           `${s.unpriced} further ${s.unpriced === 1 ? 'token is' : 'tokens are'} indexed for this asset `
-          + 'without a live quote, so nothing above includes them.'));
+          + 'without a live quote, so nothing above includes them.');
+        attachSource(quiet, quoteProv);
+        wrap.append(quiet);
       }
       wrap.append(el('p', 'hint', s.count === 1
         ? 'Only one issuer has tokenised this asset, so there is no spread to read yet. '
@@ -1050,7 +1374,9 @@ async function openRwaAsset(id, symbol, name) {
           + 'quote already fetched for this asset, at no extra request.'));
     } else if (r.tokens?.length) {
       // Indexed, but none of them quoted. Still worth naming who minted what.
-      wrap.append(el('h4', 'msub', `Tokens representing this asset (${r.tokens.length})`));
+      const tokenHead = el('h4', 'msub', `Tokens representing this asset (${r.tokens.length})`);
+      attachSource(tokenHead, quoteProv);
+      wrap.append(tokenHead);
       const list = el('div', 'tokline');
       for (const t of r.tokens.slice(0, 8)) {
         const row = el('div', 'tokrow');
@@ -1061,6 +1387,7 @@ async function openRwaAsset(id, symbol, name) {
         const right = el('div', 'tokright');
         right.append(el('span', 'mv', usd(t.price)));
         right.append(el('span', 'sub', usd(t.marketCap)));
+        attachSource(right, quoteProv);
         row.append(right);
         list.append(row);
       }
@@ -1074,7 +1401,9 @@ async function openRwaAsset(id, symbol, name) {
       wrap.append(link);
     }
     if (r.marketPairsVerdict === 'plan') {
-      wrap.append(el('p', 'hint', 'Market pairs for this asset are the one v5 endpoint the free plan refuses. Everything above is on the free tier.'));
+      const refused = el('p', 'hint', 'Market pairs for this asset are the one v5 endpoint the free plan refuses. Everything above is on the free tier.');
+      attachSource(refused, provEnding(r.provenance, '/market-pairs/list'));
+      wrap.append(refused);
     }
     $('#modal-title').textContent = a.symbol || symbol || 'Asset';
     $('#modal-sub').textContent = [a.name, a.type && a.type.replace(/_/g, ' ')].filter(Boolean).join(', ');
@@ -1094,10 +1423,18 @@ async function loadIssuers() {
   try {
     const r = await fetch('api/rwa/issuers').then((x) => x.json());
     grid.textContent = '';
-    if (!r.ok || !r.data?.length) { grid.append(el('p', 'skel', 'no issuers returned')); return; }
+    const issuerListProv = provEnding(r.provenance, '/issuers/list');
+    if (!r.ok || !r.data?.length) {
+      const empty = el('p', 'skel', 'no issuers returned');
+      attachSource(empty, issuerListProv);
+      grid.append(empty);
+      return;
+    }
     const ordered = [...r.data].sort((a, c) => (c.tokens || 0) - (a.tokens || 0));
     for (const i of ordered) {
-      const b = el('button', 'isscard');
+      const card = el('div', 'isscard');
+      const b = el('button', 'issopen');
+      b.type = 'button';
       if (i.logo) {
         const img = el('img', 'isslogo');
         img.src = i.logo; img.alt = ''; img.loading = 'lazy';
@@ -1109,14 +1446,16 @@ async function loadIssuers() {
       // A registered issuer with nothing indexed is a real state, not an error.
       // Saying "0 tokenised" reads like a failed load, so it says what it means.
       t.append(el('span', 'sub', i.tokens ? i.tokens + ' tokenised' : 'registered, none indexed yet'));
-      if (!i.tokens) b.classList.add('empty');
+      if (!i.tokens) card.classList.add('empty');
       b.append(t);
+      card.append(b);
+      attachSource(card, issuerListProv);
       b.onclick = () => {
         $$('.isscard').forEach((x) => x.classList.remove('on'));
-        b.classList.add('on');
+        card.classList.add('on');
         loadIssuer(i.id, i.name);
       };
-      grid.append(b);
+      grid.append(card);
     }
   } catch { grid.textContent = ''; grid.append(el('p', 'skel', 'offline')); }
 }
@@ -1125,12 +1464,16 @@ async function loadIssuer(id, name) {
   const box = $('#rwa-issuer-detail'), t = $('#rwa-issuer-title'), tb = $('#rwa-issuer-table tbody');
   box.hidden = false;
   t.textContent = name + ', loading';
+  clearHeaderSources($('#rwa-issuer-table'));
   tb.innerHTML = '<tr><td colspan="4" class="skel">loading</td></tr>';
   try {
     const r = await fetch('api/rwa/issuer/' + encodeURIComponent(id)).then((x) => x.json());
+    const issuerProv = provEnding(r.provenance, '/issuers');
     tb.textContent = '';
     if (!r.ok || !r.tokens?.length) {
       t.textContent = name;
+      attachSource(t, issuerProv);
+      attachHeaderSource($('#rwa-issuer-table'), issuerProv);
       const why = r.ok
         ? `CoinMarketCap lists ${name} as an issuer but indexes no tokens for it yet. Registered to tokenise, nothing live.`
         : 'that issuer could not be loaded';
@@ -1141,6 +1484,8 @@ async function loadIssuer(id, name) {
     }
     const shown = r.tokens.slice(0, 60);
     t.textContent = `${name}, ${shown.length} of ${r.data.tokens} tokens`;
+    attachSource(t, issuerProv);
+    attachHeaderSource($('#rwa-issuer-table'), issuerProv);
     for (const k of shown) {
       const tr = el('tr');
       tr.append(el('td', null, k.name || ''));
@@ -1157,9 +1502,10 @@ async function loadIssuer(id, name) {
       }
       tb.append(tr);
     }
-    box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    box.scrollIntoView({ behavior: REDUCED ? 'auto' : 'smooth', block: 'nearest' });
   } catch {
     t.textContent = name;
+    clearHeaderSources($('#rwa-issuer-table'));
     tb.innerHTML = '<tr><td colspan="3" class="skel">offline</td></tr>';
   }
 }
@@ -1171,9 +1517,17 @@ async function loadRwaSectors() {
   try {
     const r = await fetch('api/rwa/sectors').then((x) => x.json());
     grid.textContent = '';
-    if (!r.ok || !r.data.length) { grid.append(el('p', 'skel', 'categories unavailable')); return; }
+    const catProv = provEnding(r.provenance, '/categories');
+    if (!r.ok || !r.data.length) {
+      const empty = el('p', 'skel', 'categories unavailable');
+      attachSource(empty, catProv);
+      grid.append(empty);
+      return;
+    }
     for (const c of r.data) {
-      const b = el('button', 'rwacard');
+      const card = el('div', 'rwacard');
+      const b = el('button', 'rwaopen');
+      b.type = 'button';
       b.append(el('h3', null, c.label));
       const m = el('div', 'rmeta');
       m.append(el('span', null, c.tokens + ' tokens'));
@@ -1181,8 +1535,10 @@ async function loadRwaSectors() {
       b.append(m);
       const m2 = el('div', 'rmeta'); m2.append(el('span', null, usd(c.marketCap)));
       b.append(m2);
-      b.onclick = () => { $$('.rwacard').forEach((x) => x.classList.remove('on')); b.classList.add('on'); loadRwaCat(c.id, c.label); };
-      grid.append(b);
+      card.append(b);
+      attachSource(card, catProv);
+      b.onclick = () => { $$('.rwacard').forEach((x) => x.classList.remove('on')); card.classList.add('on'); loadRwaCat(c.id, c.label); };
+      grid.append(card);
     }
   } catch { grid.textContent = ''; grid.append(el('p', 'skel', 'offline')); }
 }
@@ -1191,10 +1547,20 @@ async function loadRwaCat(id, label) {
   const t = $('#rwa-title'), tbl = $('#rwa-table'), tb = $('#rwa-table tbody');
   t.hidden = false; t.textContent = label + ', loading';
   tbl.hidden = false; tb.textContent = '';
+  clearHeaderSources(tbl);
   try {
     const r = await fetch('api/rwa/sector/' + encodeURIComponent(id)).then((x) => x.json());
-    if (!r.ok || !r.data?.length) { t.textContent = label; tb.innerHTML = '<tr><td colspan="5" class="skel">no constituents returned</td></tr>'; return; }
+    const sectorProv = provEnding(r.provenance, '/category');
+    if (!r.ok || !r.data?.length) {
+      t.textContent = label;
+      attachSource(t, sectorProv);
+      attachHeaderSource(tbl, sectorProv);
+      tb.innerHTML = '<tr><td colspan="5" class="skel">no constituents returned</td></tr>';
+      return;
+    }
     t.textContent = `${label}, ${r.data.length} constituents by market cap`;
+    attachSource(t, sectorProv);
+    attachHeaderSource(tbl, sectorProv);
     for (const a of r.data) {
       const tr = el('tr');
       makeRowOpen(tr, a.symbol);
@@ -1538,7 +1904,14 @@ $('#more-btn').addEventListener('click', () => {
 $('#sheet-backdrop').addEventListener('click', closeSheet);
 $('#modal-x').addEventListener('click', closeModal);
 $('#modal-backdrop').addEventListener('click', closeModal);
-addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeModal(); closeSheet(); } });
+addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  const src = $('#src-dialog');
+  if (src && !src.hidden) return;
+  closeModal();
+  closeSheet();
+});
+initSourceDialog();
 
 // Swipe the sheet style modal down to dismiss, as a phone user expects.
 (() => {
@@ -1553,7 +1926,8 @@ addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeModal(); clo
     if (y0 == null) return;
     const dy = (e.changedTouches[0].clientY - y0);
     m.style.transform = '';
-    if (dy > 90) closeModal();
+    const srcOpen = $('#src-dialog') && !$('#src-dialog').hidden;
+    if (dy > 90 && !srcOpen) closeModal();
     y0 = null;
   });
 })();
