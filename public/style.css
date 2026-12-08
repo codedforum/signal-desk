@@ -663,3 +663,52 @@ button#f-reset{background:var(--bg-2);color:var(--ink-2);border:1px solid var(--
 @media (prefers-reduced-motion:reduce){
   .srcchip,.src-x,.src-backdrop,.src-dialog{animation:none;transition:none}
 }
+
+/* ==================== recorded dislocation ==================== */
+.vh{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;
+  clip-path:inset(50%);white-space:nowrap;border:0}
+.trackstats{grid-template-columns:repeat(auto-fit,minmax(148px,1fr))}
+.trackstats dd{font-size:13px;line-height:1.35;overflow-wrap:anywhere}
+.trackbanner{display:flex;flex-direction:column;gap:4px;margin:0 0 14px;padding:12px 14px;
+  border:1px solid rgba(249,115,22,.75);border-radius:var(--r);
+  background:rgba(249,115,22,.16);color:#ffe8d2}
+.trackbanner strong{font-family:var(--mono);font-size:12.5px;font-weight:700;
+  letter-spacing:.08em;text-transform:uppercase;color:#ffd7b3}
+.trackbanner span{font-size:13.5px;line-height:1.45;color:#ffe8d2}
+#rwa-record-source{margin:2px 0 8px}
+#rwa-record-source:empty{display:none}
+#rwa-record-source .srcchips{margin-left:0}
+#rwatab-record{min-width:0}
+#rwa-record-table tbody tr.on{background:rgba(249,115,22,.10);box-shadow:inset 3px 0 0 var(--orange)}
+.trackchart{width:100%;height:240px;min-width:0;margin:4px 0 8px}
+.trackchart svg{display:block;width:100%;height:100%}
+.trackgap{fill:rgba(164,171,186,.20)}
+.trackgrid{stroke:#22252e;stroke-width:1;vector-effect:non-scaling-stroke}
+.trackaxis{stroke:#2e323d;stroke-width:1.25;vector-effect:non-scaling-stroke}
+.trackseries{fill:none;stroke:#f97316;stroke-width:1.75;stroke-linejoin:round;stroke-linecap:round;
+  vector-effect:non-scaling-stroke}
+.trackmedian{fill:none;stroke:#a4abba;stroke-width:1.25;vector-effect:non-scaling-stroke}
+.trackp90{fill:none;stroke:#c2570d;stroke-width:1.25;vector-effect:non-scaling-stroke}
+.trackdot{fill:#f97316}
+.tracklab{font-family:var(--mono);fill:#a4abba}
+.tracklab-p90{fill:#ffb067}
+.tracklab-axis{fill:#6e7686}
+.trackdls{margin:12px 0 2px}
+.trackdlnote{margin:0 0 8px}
+.trackdlrow{display:flex;flex-wrap:wrap;gap:8px}
+.trackdl{display:inline-flex;align-items:center;justify-content:center;min-height:44px;
+  padding:0 16px;border:1px solid var(--line-2);border-radius:999px;background:var(--bg-2);
+  color:var(--ink);font-family:var(--mono);font-size:12px;letter-spacing:.04em}
+.trackdl:hover{border-color:var(--orange);color:#ffd7b3}
+.trackdl:focus{outline:none}
+.trackdl:focus-visible,[data-rwatab="record"]:focus-visible{outline:2px solid var(--orange);outline-offset:2px}
+@media (max-width:420px){
+  .trackchart{height:220px}
+  .trackbanner{padding:10px 12px}
+}
+@media (min-width:1200px){
+  .trackchart{height:340px}
+}
+@media (prefers-reduced-motion:reduce){
+  #rwatab-record,#rwatab-record *{animation:none!important;transition:none!important}
+}

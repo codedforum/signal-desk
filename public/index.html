@@ -246,6 +246,7 @@
     <div class="segbar" role="tablist" aria-label="RWA sections">
       <button class="seg on" role="tab" aria-selected="true"  data-rwatab="assets">Assets</button>
       <button class="seg"    role="tab" aria-selected="false" data-rwatab="spreads">Spreads</button>
+      <button class="seg"    role="tab" aria-selected="false" data-rwatab="record" id="rwa-record-btn" type="button" aria-controls="rwatab-record">Track record</button>
       <button class="seg"    role="tab" aria-selected="false" data-rwatab="issuers">Issuers</button>
       <button class="seg"    role="tab" aria-selected="false" data-rwatab="sectors">Sectors</button>
       <span class="segglide" aria-hidden="true"></span>
@@ -273,6 +274,40 @@
         <tbody></tbody>
       </table></div>
       <p class="hint" id="rwa-spreads-note"></p>
+    </div>
+
+    <!-- TRACK RECORD -->
+    <div class="rwatab" id="rwatab-record" role="tabpanel" aria-labelledby="rwa-record-btn" hidden>
+      <p class="hint">Weighted spreads recorded every 15 minutes. A percentile and a band are shown only after an asset has 12 readings.</p>
+      <div id="rwa-record-banner" class="trackbanner" role="status" hidden></div>
+      <div id="rwa-record-source"></div>
+      <dl class="statgrid trackstats" id="rwa-record-stats"></dl>
+      <p class="hint" id="rwa-record-empty" role="status" hidden></p>
+      <div class="tablewrap"><table class="tbl" id="rwa-record-table">
+        <caption class="vh">Recorded weighted spreads by asset</caption>
+        <thead><tr>
+          <th scope="col">Asset</th>
+          <th scope="col" class="num">Latest</th>
+          <th scope="col" class="num">Percentile</th>
+          <th scope="col">Band</th>
+          <th scope="col" class="num">Median</th>
+          <th scope="col" class="num">p90</th>
+          <th scope="col" class="num">Readings</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table></div>
+      <div id="rwa-record-detail" hidden>
+        <h3 class="subhead" id="rwa-record-title"></h3>
+        <div id="rwa-record-chart"></div>
+        <p class="hint" id="rwa-record-note" role="status"></p>
+      </div>
+      <div class="trackdls" id="rwa-record-downloads">
+        <p class="hint trackdlnote">CSV and JSON are the whole window, every asset.</p>
+        <div class="trackdlrow">
+          <a class="trackdl" href="api/rwa/track-record-export.csv" download="rwa-track-record.csv">Download CSV</a>
+          <a class="trackdl" href="api/rwa/track-record-export.json" download="rwa-track-record.json">Download JSON</a>
+        </div>
+      </div>
     </div>
 
     <!-- ISSUERS -->

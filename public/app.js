@@ -803,16 +803,20 @@ function checkAlerts(quotes) {
 
 /* ================================ rwa =============================== */
 //
-// Three tabs over two endpoint families. Assets and issuers come from the v5
-// real world assets endpoints; sectors comes from categories, which aggregates
-// in a way v5 does not.
+// Assets, issuers and sectors come from live calls. Track record reads the
+// dislocation file those calls have been writing down.
 
 let rwaLoaded = false;
 let rwaTypeSel = '';
+let trackLoaded = false;
+let trackSeq = 0;
+let trackDrawn = null;
+let trackPaint = 0;
 
 function rwaTab(name) {
-  for (const t of ['assets', 'spreads', 'issuers', 'sectors']) {
-    $('#rwatab-' + t).hidden = t !== name;
+  for (const t of ['assets', 'spreads', 'issuers', 'sectors', 'record']) {
+    const panel = $('#rwatab-' + t);
+    if (panel) panel.hidden = t !== name;
   }
   $$('[data-rwatab]').forEach((b) => {
     const on = b.dataset.rwatab === name;
@@ -822,6 +826,11 @@ function rwaTab(name) {
   if (name === 'spreads') loadRwaSpreads();
   if (name === 'issuers') loadIssuers();
   if (name === 'sectors') loadRwaSectors();
+  if (name === 'record') {
+    loadTrackRecord();
+    const host = $('#rwa-record-chart');
+    if (trackDrawn && host) paintTrackChart(host, trackDrawn);
+  }
 }
 
 let rwaSpreadsLoaded = false;
@@ -1023,6 +1032,604 @@ const bpsTxt = (n, signed) => {
   const body = (Math.abs(n) < 10 ? n.toFixed(1) : String(Math.round(n)));
   return (signed && n > 0 ? '+' : '') + body + ' bps';
 };
+
+// Twelve readings is the floor the recorder uses before a band is real.
+const TRACK_MIN = 12;
+const TRACK_GAP_SEC = 20 * 60;
+const TRACK_DAY = 86400;
+const SVGNS = 'http://www.w3.org/2000/svg';
+
+function svgEl(name, attrs) {
+  const n = document.createElementNS(SVGNS, name);
+  if (attrs) {
+    for (const k of Object.keys(attrs)) {
+      if (attrs[k] != null) n.setAttribute(k, String(attrs[k]));
+    }
+  }
+  return n;
+}
+
+function trackWhen(sec) {
+  if (sec == null || !isFinite(Number(sec))) return 'n/a';
+  return formatFetched(new Date(Number(sec) * 1000).toISOString());
+}
+
+function spanTxt(days) {
+  if (days == null || !isFinite(days)) return 'n/a';
+  return (Math.round(days * 10) / 10).toFixed(1) + ' days';
+}
+
+function coverTxt(c) {
+  if (c == null || !isFinite(c)) return 'n/a';
+  return (c * 100).toFixed(1) + '%';
+}
+
+function countTxt(n) {
+  const v = Number(n);
+  if (!isFinite(v)) return 'n/a';
+  return Math.round(v).toLocaleString('en-US');
+}
+
+function ordinalPct(p) {
+  if (p == null || !isFinite(p)) return 'n/a';
+  const n = p > 1 ? Math.round(p) : Math.round(p * 100);
+  const tens = n % 100;
+  const ones = n % 10;
+  const suf = (tens >= 11 && tens <= 13) ? 'th'
+    : ones === 1 ? 'st' : ones === 2 ? 'nd' : ones === 3 ? 'rd' : 'th';
+  return n + suf;
+}
+
+function bandClass(band) {
+  const slug = String(band || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  return slug ? 'tagband tagband-' + slug : 'tagband';
+}
+
+function trackProvenance(source) {
+  if (Array.isArray(source)) return source.filter((p) => p && p.endpoint);
+  if (source && typeof source === 'object' && source.endpoint) return [source];
+  const text = typeof source === 'string' ? source : '';
+  const found = text.match(/\/v\d+\/[A-Za-z0-9_./-]+/g) || [];
+  const seen = new Set();
+  const out = [];
+  for (const endpoint of found) {
+    const clean = endpoint.replace(/[.,;:]+$/, '');
+    if (seen.has(clean)) continue;
+    seen.add(clean);
+    out.push({ endpoint: clean });
+  }
+  return out;
+}
+
+function trackLatest(row) {
+  if (!row || typeof row !== 'object') return null;
+  for (const k of ['latestWeightedBps', 'weightedSpreadBps', 'latest', 'weighted']) {
+    if (typeof row[k] === 'number' && isFinite(row[k])) return row[k];
+  }
+  const v = row.verdict;
+  if (v && typeof v === 'object') {
+    for (const k of ['latest', 'latestWeightedBps', 'value', 'weighted']) {
+      if (typeof v[k] === 'number' && isFinite(v[k])) return v[k];
+    }
+  }
+  return null;
+}
+
+function seriesLatest(data) {
+  if (!Array.isArray(data)) return null;
+  for (let i = data.length - 1; i >= 0; i--) {
+    const w = data[i] && data[i].weighted;
+    if (typeof w === 'number' && isFinite(w)) return w;
+  }
+  return null;
+}
+
+function trackWindow(assets) {
+  const list = Array.isArray(assets) ? assets.filter(Boolean) : [];
+  let firstAt = null;
+  let lastAt = null;
+  let longest = null;
+  const gapKeys = new Set();
+  for (const a of list) {
+    const n = Number(a.readings) || 0;
+    if (!longest || n > (Number(longest.readings) || 0)) longest = a;
+    if (a.firstAt != null && isFinite(a.firstAt) && (firstAt == null || a.firstAt < firstAt)) firstAt = a.firstAt;
+    if (a.lastAt != null && isFinite(a.lastAt) && (lastAt == null || a.lastAt > lastAt)) lastAt = a.lastAt;
+    for (const g of a.gaps || []) {
+      if (g && g.start != null && g.end != null) gapKeys.add(g.start + ':' + g.end);
+    }
+  }
+  const readings = longest ? (Number(longest.readings) || 0) : 0;
+  const spanDays = firstAt != null && lastAt != null ? Math.max(0, lastAt - firstAt) / TRACK_DAY : 0;
+  const coverage = longest && typeof longest.coverage === 'number' ? longest.coverage : (readings ? 1 : 0);
+  return { readings, firstAt, lastAt, spanDays, coverage, gaps: gapKeys.size, longest: readings };
+}
+
+function trackSkel(text) {
+  const tb = $('#rwa-record-table tbody');
+  if (!tb) return;
+  tb.textContent = '';
+  const tr = el('tr');
+  const td = el('td', 'skel', text);
+  td.colSpan = 7;
+  tr.append(td);
+  tb.append(tr);
+}
+
+function showTrackBanner(payload) {
+  const box = $('#rwa-record-banner');
+  if (!box || !payload) return;
+  const on = payload.synthetic === true || payload.synthetic === 'true';
+  if (!on) return;
+  box.hidden = false;
+  if (box.childElementCount) return;
+  box.append(el('strong', null, 'Synthetic sample data'));
+  const extra = typeof payload.banner === 'string' ? payload.banner.trim() : '';
+  if (extra && extra.toLowerCase() !== 'synthetic sample data') box.append(el('span', null, extra));
+}
+
+function mountTrackSource(source) {
+  const node = $('#rwa-record-source');
+  if (!node) return;
+  node.textContent = '';
+  if (typeof window.sourceChip !== 'function') return;
+  const items = trackProvenance(source);
+  if (!items.length) return;
+  const chip = window.sourceChip(items);
+  if (chip) node.append(chip);
+}
+
+function renderTrackStats(win) {
+  const dl = $('#rwa-record-stats');
+  if (!dl) return;
+  dl.textContent = '';
+  stat(dl, 'Readings', countTxt(win.readings));
+  stat(dl, 'First', trackWhen(win.firstAt));
+  stat(dl, 'Last', trackWhen(win.lastAt));
+  stat(dl, 'Span', spanTxt(win.spanDays));
+  stat(dl, 'Coverage', coverTxt(win.coverage));
+  stat(dl, 'Gaps over 20 min', countTxt(win.gaps));
+}
+
+function renderTrackEmpty(win) {
+  const empty = $('#rwa-record-empty');
+  if (!empty) return;
+  if (win.longest >= TRACK_MIN) {
+    empty.hidden = true;
+    empty.textContent = '';
+    return;
+  }
+  empty.hidden = false;
+  empty.textContent = win.readings === 0
+    ? 'No readings are on file yet. The board is recorded every 15 minutes, and a percentile needs 12 readings of the same asset.'
+    : win.longest + ' of ' + TRACK_MIN + ' readings are on file for the longest asset. A percentile, a band, and the usual-range chart wait until an asset reaches '
+      + TRACK_MIN + '. The figures above are the file as it stands.';
+}
+
+function renderTrackTable(assets) {
+  const tb = $('#rwa-record-table tbody');
+  if (!tb) return;
+  tb.textContent = '';
+  const list = Array.isArray(assets) ? assets : [];
+  if (!list.length) {
+    trackSkel('No readings are on file yet.');
+    return;
+  }
+  for (const row of list) {
+    const tr = el('tr');
+    tr.className = 'rowopen';
+    tr.tabIndex = 0;
+    tr.setAttribute('aria-selected', 'false');
+    const name = row.name || ('Asset ' + row.id);
+    tr.dataset.id = String(row.id);
+    tr.title = 'Show the recorded series for ' + name;
+    const nameTd = el('td');
+    nameTd.append(el('span', 'sym', name));
+    tr.append(nameTd);
+    const latestTd = el('td', 'num', bpsTxt(trackLatest(row)));
+    latestTd.dataset.k = 'latest';
+    tr.append(latestTd);
+    const verdict = row.verdict;
+    const pctVal = row.percentile != null ? row.percentile : (verdict && verdict.percentile);
+    tr.append(el('td', 'num', verdict ? ordinalPct(pctVal) : 'n/a'));
+    const bandTd = el('td');
+    if (verdict && verdict.band) bandTd.append(el('span', bandClass(verdict.band), verdict.band));
+    else if ((Number(row.readings) || 0) < TRACK_MIN) bandTd.append(el('span', 'tagquiet', 'under 12'));
+    else bandTd.textContent = 'n/a';
+    tr.append(bandTd);
+    tr.append(el('td', 'num', verdict ? bpsTxt(verdict.median) : 'n/a'));
+    tr.append(el('td', 'num', verdict ? bpsTxt(verdict.p90) : 'n/a'));
+    tr.append(el('td', 'num', countTxt(row.readings)));
+    const open = () => openTrackAsset(row, tr);
+    tr.addEventListener('click', open);
+    tr.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
+    });
+    tb.append(tr);
+  }
+}
+
+function gapSentence(n) {
+  if (!n) return 'No gap in this series runs longer than 20 minutes.';
+  if (n === 1) return 'One shaded band marks a gap longer than 20 minutes.';
+  return n + ' shaded bands mark gaps longer than 20 minutes.';
+}
+
+function trackSentence(model, latest) {
+  const s = model.summary || {};
+  const v = s.verdict || {};
+  const name = model.name || 'This asset';
+  const bits = [];
+  if (latest != null) bits.push('latest ' + bpsTxt(latest));
+  if (typeof v.median === 'number') bits.push('median ' + bpsTxt(v.median));
+  if (typeof v.p90 === 'number') bits.push('p90 ' + bpsTxt(v.p90));
+  const head = name + (bits.length ? ', ' + bits.join(', ') : '') + '.';
+  const gaps = Array.isArray(s.gaps) ? s.gaps.length : 0;
+  return head + ' ' + countTxt(s.readings) + ' readings from ' + trackWhen(s.firstAt)
+    + ' to ' + trackWhen(s.lastAt) + '. ' + gapSentence(gaps);
+}
+
+function niceStep(span, count) {
+  if (!(span > 0) || !isFinite(span)) return 1;
+  const rough = span / Math.max(1, count);
+  const pow = Math.pow(10, Math.floor(Math.log10(rough)));
+  const n = rough / pow;
+  const nice = n >= 7.5 ? 10 : n >= 3.5 ? 5 : n >= 1.5 ? 2 : 1;
+  return nice * pow;
+}
+
+function axisTicks(lo, hi, count) {
+  const step = niceStep(hi - lo, count);
+  const start = Math.ceil((lo - 1e-9) / step) * step;
+  const ticks = [];
+  for (let v = start; v <= hi + step * 1e-6 && ticks.length < 8; v += step) {
+    ticks.push(Math.round(v * 1e6) / 1e6);
+  }
+  if (!ticks.length) ticks.push(lo);
+  return { step, ticks };
+}
+
+function tickLabel(v, step) {
+  if (!isFinite(v)) return '';
+  if (step >= 1) return String(Math.round(v));
+  const d = step >= 0.1 ? 1 : 2;
+  return Number(v).toFixed(d);
+}
+
+function shortWhen(sec, span) {
+  const d = new Date(sec * 1000);
+  try {
+    if (span >= 2 * TRACK_DAY) {
+      return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(d);
+    }
+    return new Intl.DateTimeFormat(undefined, {
+      month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+    }).format(d);
+  } catch {
+    return d.toLocaleString();
+  }
+}
+
+function trackGaps(summary, points) {
+  if (summary && Array.isArray(summary.gaps)) return summary.gaps;
+  const gaps = [];
+  for (let i = 1; i < points.length; i++) {
+    const dt = points[i].t - points[i - 1].t;
+    if (dt > TRACK_GAP_SEC) gaps.push({ start: points[i - 1].t, end: points[i].t });
+  }
+  return gaps;
+}
+
+function buildTrackSvg(model, width, height) {
+  const w = Math.max(240, Math.round(width));
+  const h = Math.max(180, Math.round(height));
+  const points = model.points.slice().sort((a, b) => a.t - b.t);
+  const summary = model.summary || {};
+  const verdict = summary.verdict || {};
+  const median = typeof verdict.median === 'number' ? verdict.median : null;
+  const p90 = typeof verdict.p90 === 'number' ? verdict.p90 : null;
+  let lo = Math.min(...points.map((p) => p.weighted));
+  let hi = Math.max(...points.map((p) => p.weighted));
+  if (median != null) { lo = Math.min(lo, median); hi = Math.max(hi, median); }
+  if (p90 != null) { lo = Math.min(lo, p90); hi = Math.max(hi, p90); }
+  if (!(hi > lo)) { lo -= 1; hi += 1; }
+  const yPad = (hi - lo) * 0.08;
+  lo -= yPad;
+  hi += yPad;
+
+  const yAxis = axisTicks(lo, hi, 4);
+  const longest = tickLabel(Math.max(Math.abs(lo), Math.abs(hi)), yAxis.step);
+  const padL = Math.min(72, Math.max(44, longest.length * 7 + 14));
+  const padR = 12;
+  const padT = 18;
+  const padB = 32;
+  const plotW = Math.max(40, w - padL - padR);
+  const plotH = Math.max(40, h - padT - padB);
+  const t0 = typeof summary.firstAt === 'number' ? summary.firstAt : points[0].t;
+  const t1 = typeof summary.lastAt === 'number' ? summary.lastAt : points[points.length - 1].t;
+  const span = Math.max(t1 - t0, 1);
+  const xOf = (t) => padL + ((t - t0) / span) * plotW;
+  const yOf = (v) => padT + (1 - (v - lo) / (hi - lo)) * plotH;
+
+  const svg = svgEl('svg', {
+    viewBox: '0 0 ' + w + ' ' + h,
+    focusable: 'false',
+    'aria-hidden': 'true',
+  });
+  const title = svgEl('title');
+  title.textContent = (model.name || 'Asset') + ' weighted spread';
+  svg.append(title);
+
+  const gaps = trackGaps(summary, points);
+  for (const g of gaps) {
+    if (!g || g.start == null || g.end == null) continue;
+    let left = Math.max(padL, Math.min(padL + plotW, xOf(Math.min(g.start, g.end))));
+    let right = Math.max(padL, Math.min(padL + plotW, xOf(Math.max(g.start, g.end))));
+    let gw = Math.max(right - left, 2);
+    if (left + gw > padL + plotW) left = Math.max(padL, padL + plotW - gw);
+    svg.append(svgEl('rect', {
+      class: 'trackgap', x: left.toFixed(1), y: padT, width: gw.toFixed(1), height: plotH,
+    }));
+  }
+
+  for (const v of yAxis.ticks) {
+    const y = yOf(v);
+    if (y < padT - 1 || y > padT + plotH + 1) continue;
+    svg.append(svgEl('line', {
+      class: 'trackgrid', x1: padL, x2: padL + plotW, y1: y.toFixed(1), y2: y.toFixed(1),
+    }));
+  }
+
+  const addRefLine = (value, cls, dash) => {
+    if (value == null) return;
+    const y = yOf(value);
+    svg.append(svgEl('line', {
+      class: cls, x1: padL, x2: padL + plotW, y1: y.toFixed(1), y2: y.toFixed(1),
+      'stroke-dasharray': dash,
+    }));
+  };
+
+  // A line across a hole would read as a measured spread. Break it where the file skipped.
+  let d = '';
+  let prev = null;
+  for (const p of points) {
+    const cmd = !prev || (p.t - prev.t > TRACK_GAP_SEC) ? 'M' : 'L';
+    d += cmd + xOf(p.t).toFixed(1) + ',' + yOf(p.weighted).toFixed(1) + ' ';
+    prev = p;
+  }
+  if (points.length > 1) svg.append(svgEl('path', { class: 'trackseries', d: d.trim() }));
+  const last = points[points.length - 1];
+  svg.append(svgEl('circle', {
+    class: 'trackdot', cx: xOf(last.t).toFixed(1), cy: yOf(last.weighted).toFixed(1), r: '4',
+  }));
+
+  svg.append(svgEl('line', {
+    class: 'trackaxis', x1: padL, x2: padL + plotW, y1: padT + plotH, y2: padT + plotH,
+  }));
+  svg.append(svgEl('line', {
+    class: 'trackaxis', x1: padL, x2: padL, y1: padT, y2: padT + plotH,
+  }));
+  svg.append(svgText({
+    class: 'tracklab tracklab-axis', x: padL, y: 12, 'font-size': '11',
+    'font-family': 'IBM Plex Mono, ui-monospace, monospace',
+  }, 'bps'));
+
+  for (const v of yAxis.ticks) {
+    const y = yOf(v);
+    if (y < padT || y > padT + plotH) continue;
+    svg.append(svgText({
+      class: 'tracklab tracklab-axis', x: (padL - 6).toFixed(1), y: y.toFixed(1),
+      'text-anchor': 'end', 'dominant-baseline': 'middle', 'font-size': '11',
+      'font-family': 'IBM Plex Mono, ui-monospace, monospace',
+    }, tickLabel(v, yAxis.step)));
+  }
+
+  const xCount = w < 480 ? 3 : 5;
+  for (let i = 0; i < xCount; i++) {
+    const t = t0 + span * (xCount === 1 ? 0 : i / (xCount - 1));
+    const anchor = i === 0 ? 'start' : i === xCount - 1 ? 'end' : 'middle';
+    const x = i === 0 ? padL : i === xCount - 1 ? padL + plotW : xOf(t);
+    svg.append(svgText({
+      class: 'tracklab tracklab-axis', x: x.toFixed(1), y: h - 8,
+      'text-anchor': anchor, 'font-size': '11',
+      'font-family': 'IBM Plex Mono, ui-monospace, monospace',
+    }, shortWhen(t, span)));
+  }
+
+  const addRefLabel = (value, labCls, label) => {
+    if (value == null) return;
+    const y = yOf(value);
+    const baseline = y < padT + 16 ? y + 14 : y - 6;
+    svg.append(svgText({
+      class: labCls, x: padL + 8, y: baseline.toFixed(1), 'font-size': '11',
+      'font-family': 'IBM Plex Mono, ui-monospace, monospace', 'data-chip': '1',
+    }, label + ' ' + bpsTxt(value)));
+  };
+  addRefLine(median, 'trackmedian', '6 4');
+  addRefLine(p90, 'trackp90', '2 3');
+  addRefLabel(median, 'tracklab', 'median');
+  addRefLabel(p90, 'tracklab tracklab-p90', 'p90');
+  return svg;
+}
+
+function svgText(attrs, text) {
+  const n = svgEl('text', attrs);
+  n.textContent = text;
+  return n;
+}
+
+function layoutTrackLabels(svg) {
+  const refs = [...svg.querySelectorAll('text[data-chip]')]
+    .sort((a, b) => Number(a.getAttribute('y')) - Number(b.getAttribute('y')));
+  let prevBottom = -1e9;
+  for (const t of refs) {
+    const box = t.getBBox();
+    if (box.y < prevBottom + 3) {
+      const y = Number(t.getAttribute('y')) + (prevBottom + 3 - box.y);
+      t.setAttribute('y', y.toFixed(1));
+    }
+    const next = t.getBBox();
+    prevBottom = next.y + next.height;
+  }
+  svg.querySelectorAll('rect[data-chipbg]').forEach((n) => n.remove());
+  for (const t of svg.querySelectorAll('text[data-chip]')) {
+    const box = t.getBBox();
+    if (!(box.width > 0)) continue;
+    const bg = svgEl('rect', {
+      'data-chipbg': '1',
+      x: (box.x - 4).toFixed(1),
+      y: (box.y - 2).toFixed(1),
+      width: (box.width + 8).toFixed(1),
+      height: (box.height + 4).toFixed(1),
+      rx: '3',
+      fill: '#13151b',
+      'fill-opacity': '0.92',
+    });
+    t.parentNode.insertBefore(bg, t);
+  }
+}
+
+function paintTrackChart(host, model) {
+  const gen = ++trackPaint;
+  host.classList.add('trackchart');
+  requestAnimationFrame(() => {
+    if (gen !== trackPaint || !host.isConnected) return;
+    const w = host.clientWidth || 320;
+    const h = host.clientHeight || 240;
+    host.textContent = '';
+    const svg = buildTrackSvg(model, w, h);
+    host.append(svg);
+    try { layoutTrackLabels(svg); } catch { /* labels stay without chips if the box is not laid out yet */ }
+  });
+}
+
+function clearTrackChart(host) {
+  trackDrawn = null;
+  trackPaint += 1;
+  if (!host) return;
+  host.classList.remove('trackchart');
+  host.textContent = '';
+}
+
+async function openTrackAsset(row, tr) {
+  const seq = ++trackSeq;
+  $$('#rwa-record-table tbody tr').forEach((r) => {
+    const on = r === tr;
+    r.classList.toggle('on', on);
+    r.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  const detail = $('#rwa-record-detail');
+  const title = $('#rwa-record-title');
+  const note = $('#rwa-record-note');
+  const host = $('#rwa-record-chart');
+  const name = row.name || ('Asset ' + row.id);
+  if (detail) detail.hidden = false;
+  if (title) title.textContent = name;
+  if (note) note.textContent = 'Loading the series for ' + name + '.';
+  if (host) {
+    host.setAttribute('aria-busy', 'true');
+    clearTrackChart(host);
+  }
+  let payload = null;
+  try {
+    payload = await fetch('api/rwa/track-record/' + encodeURIComponent(row.id)).then((x) => x.json());
+  } catch {
+    payload = null;
+  }
+  if (seq !== trackSeq) return;
+  if (host) host.removeAttribute('aria-busy');
+  if (!payload || payload.ok === false) {
+    if (note) note.textContent = 'The series for ' + name + ' could not be loaded.';
+    return;
+  }
+  showTrackBanner(payload);
+  const shown = payload.name || name;
+  if (title) title.textContent = shown;
+  const summary = payload.summary || {};
+  const data = Array.isArray(payload.data) ? payload.data : [];
+  const latest = seriesLatest(data);
+  const cell = tr.querySelector('[data-k="latest"]');
+  if (cell && latest != null) cell.textContent = bpsTxt(latest);
+  const count = typeof summary.readings === 'number' ? summary.readings : data.length;
+  const points = data.filter((p) => p && typeof p.t === 'number' && typeof p.weighted === 'number' && isFinite(p.weighted));
+  if (count < TRACK_MIN) {
+    if (note) {
+      note.textContent = shown + ' has ' + count + ' of ' + TRACK_MIN
+        + ' readings. A median, a p90 line, and a band need ' + TRACK_MIN
+        + ' readings of this asset, so they are not drawn.';
+    }
+    return;
+  }
+  if (!points.length) {
+    if (note) note.textContent = shown + ' has ' + countTxt(count) + ' readings on file, but no points were returned to draw.';
+    return;
+  }
+  trackDrawn = { name: shown, summary, points };
+  if (host) paintTrackChart(host, trackDrawn);
+  if (note) note.textContent = trackSentence(trackDrawn, latest);
+  if (detail) {
+    const reduce = REDUCED || matchMedia('(prefers-reduced-motion: reduce)').matches;
+    detail.scrollIntoView({ block: 'nearest', behavior: reduce ? 'auto' : 'smooth' });
+  }
+}
+
+async function loadTrackRecord() {
+  if (trackLoaded) return;
+  trackLoaded = true;
+  trackSkel('reading the recorded window');
+  let payload = null;
+  try {
+    payload = await fetch('api/rwa/track-record').then((x) => x.json());
+  } catch {
+    payload = null;
+  }
+  if (!payload || payload.ok === false) {
+    trackLoaded = false;
+    trackSkel(payload ? 'the track record could not be read' : 'offline');
+    return;
+  }
+  showTrackBanner(payload);
+  mountTrackSource(payload.source);
+  const assets = Array.isArray(payload.assets) ? payload.assets : [];
+  const win = trackWindow(assets);
+  renderTrackStats(win);
+  renderTrackEmpty(win);
+  renderTrackTable(assets);
+  fillTrackLatest();
+}
+
+// The list rows carry the verdict, not the latest basis-point reading.
+// The export is one row per reading, so the newest weighted value per asset fills that column.
+async function fillTrackLatest() {
+  let payload = null;
+  try {
+    payload = await fetch('api/rwa/track-record-export.json').then((x) => x.json());
+  } catch {
+    return;
+  }
+  const rows = payload && Array.isArray(payload.rows) ? payload.rows : [];
+  const latest = new Map();
+  for (const r of rows) {
+    if (!r || r.assetId == null || typeof r.weightedBps !== 'number' || !isFinite(r.weightedBps)) continue;
+    const key = String(r.assetId);
+    const prev = latest.get(key);
+    if (!prev || Number(r.t) >= prev.t) latest.set(key, { t: Number(r.t) || 0, v: r.weightedBps });
+  }
+  $$('#rwa-record-table tbody tr[data-id]').forEach((tr) => {
+    const hit = latest.get(tr.dataset.id);
+    const cell = tr.querySelector('[data-k="latest"]');
+    if (hit && cell) cell.textContent = bpsTxt(hit.v);
+  });
+}
+
+addEventListener('resize', () => {
+  if (!trackDrawn) return;
+  const tab = $('#rwatab-record');
+  const host = $('#rwa-record-chart');
+  if (!tab || tab.hidden || !host) return;
+  paintTrackChart(host, trackDrawn);
+});
+
 const wrapName = (t) => t.issuer ? `${t.symbol || '?'} by ${t.issuer}` : (t.symbol || t.name || 'a wrapper');
 
 // A position size only used to turn a rate into a number a reader can feel.
