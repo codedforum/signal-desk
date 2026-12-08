@@ -703,6 +703,7 @@ button#f-reset{background:var(--bg-2);color:var(--ink-2);border:1px solid var(--
 .trackgap{fill:rgba(164,171,186,.20)}
 .trackgrid{stroke:#22252e;stroke-width:1;vector-effect:non-scaling-stroke}
 .trackaxis{stroke:#2e323d;stroke-width:1.25;vector-effect:non-scaling-stroke}
+.trackband{fill:#f97316;fill-opacity:0.16;stroke:none}
 .trackseries{fill:none;stroke:#f97316;stroke-width:1.75;stroke-linejoin:round;stroke-linecap:round;
   vector-effect:non-scaling-stroke}
 .trackmedian{fill:none;stroke:#a4abba;stroke-width:1.25;vector-effect:non-scaling-stroke}

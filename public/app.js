@@ -1357,6 +1357,38 @@ function trackGaps(summary, points) {
   return gaps;
 }
 
+// True when a reported gap lies between two times.
+function crossesGap(from, to, gaps) {
+  for (const g of gaps) {
+    if (!g || g.start == null || g.end == null) continue;
+    if (g.start >= from && g.end <= to) return true;
+  }
+  return false;
+}
+
+// Splits a time-ordered series into equal time slices and reports each slice's
+// low, high, mean and time bounds. A slice with no reading is skipped.
+function trackBuckets(points, t0, t1, count) {
+  const span = Math.max(t1 - t0, 1);
+  const bins = new Map();
+  for (const p of points) {
+    if (typeof p.weighted !== 'number' || !isFinite(p.weighted)) continue;
+    const i = Math.min(count - 1, Math.max(0, Math.floor(((p.t - t0) / span) * count)));
+    let b = bins.get(i);
+    if (!b) { b = { start: p.t, end: p.t, lo: p.weighted, hi: p.weighted, sum: 0, n: 0 }; bins.set(i, b); }
+    b.start = Math.min(b.start, p.t);
+    b.end = Math.max(b.end, p.t);
+    b.lo = Math.min(b.lo, p.weighted);
+    b.hi = Math.max(b.hi, p.weighted);
+    b.sum += p.weighted;
+    b.n += 1;
+  }
+  return [...bins.keys()].sort((a, b) => a - b).map((k) => {
+    const b = bins.get(k);
+    return { start: b.start, end: b.end, mid: (b.start + b.end) / 2, lo: b.lo, hi: b.hi, mean: b.sum / b.n };
+  });
+}
+
 function buildTrackSvg(model, width, height) {
   const w = Math.max(240, Math.round(width));
   const h = Math.max(180, Math.round(height));
@@ -1426,15 +1458,47 @@ function buildTrackSvg(model, width, height) {
     }));
   };
 
+  // The API thins a long series by keeping the lowest and highest reading of each
+  // slice, so joining the raw points zigzags between the two extremes. Group them
+  // back into slices: the shaded band spans each slice's low to high, and a
+  // connected line runs through the mean of each slice.
+  // The API returns a thinned series whose spacing can exceed the recorder's 15
+  // minutes, so spacing alone is not a gap. Only the gaps the summary reports
+  // (read from the full recorder file) break the line and the band.
+  const gapList = summary && Array.isArray(summary.gaps) ? summary.gaps : [];
+  const buckets = trackBuckets(points, t0, t1, Math.max(24, Math.min(160, Math.round(plotW / 6))));
+  let bandTop = '', bandBottom = [];
+  const bands = [];
+  let runTop = [], runBottom = [];
+  let prevT = null;
+  for (const b of buckets) {
+    const broken = prevT != null && crossesGap(prevT, b.start, gapList);
+    if (broken && runTop.length) { bands.push([runTop, runBottom]); runTop = []; runBottom = []; }
+    runTop.push([xOf(b.mid), yOf(b.hi)]);
+    runBottom.push([xOf(b.mid), yOf(b.lo)]);
+    prevT = b.end;
+  }
+  if (runTop.length) bands.push([runTop, runBottom]);
+  const fmt = (xy) => xy[0].toFixed(1) + ',' + xy[1].toFixed(1);
+  for (const [top, bottom] of bands) {
+    if (top.length < 2) continue;
+    const d = 'M' + top.map(fmt).join(' L') + ' L' + bottom.slice().reverse().map(fmt).join(' L') + ' Z';
+    svg.append(svgEl('path', { class: 'trackband', d }));
+  }
+
   // A line across a hole would read as a measured spread. Break it where the file skipped.
   let d = '';
   let prev = null;
-  for (const p of points) {
-    const cmd = !prev || (p.t - prev.t > TRACK_GAP_SEC) ? 'M' : 'L';
-    d += cmd + xOf(p.t).toFixed(1) + ',' + yOf(p.weighted).toFixed(1) + ' ';
-    prev = p;
+  for (const b of buckets) {
+    const cmd = !prev || crossesGap(prev.end, b.start, gapList) ? 'M' : 'L';
+    d += cmd + xOf(b.mid).toFixed(1) + ',' + yOf(b.mean).toFixed(1) + ' ';
+    prev = b;
   }
-  if (points.length > 1) svg.append(svgEl('path', { class: 'trackseries', d: d.trim() }));
+  if (buckets.length === 1) {
+    svg.append(svgEl('circle', {
+      class: 'trackdot', cx: xOf(buckets[0].mid).toFixed(1), cy: yOf(buckets[0].mean).toFixed(1), r: '3',
+    }));
+  } else if (buckets.length > 1) svg.append(svgEl('path', { class: 'trackseries', d: d.trim() }));
   const last = points[points.length - 1];
   svg.append(svgEl('circle', {
     class: 'trackdot', cx: xOf(last.t).toFixed(1), cy: yOf(last.weighted).toFixed(1), r: '4',
