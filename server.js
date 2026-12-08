@@ -17,6 +17,7 @@ const { wrapperSpread } = require('./lib/spread');
 const { isServed } = require('./lib/served');
 const history = require('./lib/history');
 const trackrecord = require('./lib/trackrecord');
+const backtest = require('./lib/backtest');
 const brain = require('./lib/brain');
 const { PlatformMap } = require('./lib/platform');
 const { num, usdQuote, rwaAssetRow, spreadBoard, withChains } = require('./lib/board');
@@ -673,6 +674,32 @@ app.get('/api/rwa/track-record-export.json', safe(async (_req, res) => {
 app.get('/api/rwa/track-record-export.csv', safe(async (_req, res) => {
   const now = Math.floor(Date.now() / 1000);
   sendTrackExport(res, trackrecord.recordedRows(trackStore(now), now), true, now);
+}));
+
+// Did the unusually wide flag come back toward that asset's own median.
+// Same recorder file as the track record, including the fixture switch.
+app.get('/api/rwa/backtest', safe(async (req, res) => {
+  const asked = req.query.horizon;
+  let horizonHours = null;
+  if (asked != null && asked !== '') {
+    horizonHours = Number(asked);
+    if (!backtest.HORIZONS.some((h) => h.hours === horizonHours)) {
+      return res.status(400).json({ ok: false, error: 'horizon must be 1, 6, or 24' });
+    }
+  }
+  const now = Math.floor(Date.now() / 1000);
+  const names = await trackNames();
+  const report = backtest.reportFromStore(trackStore(now), { now, names, horizonHours });
+  const body = {
+    ok: true,
+    method: backtest.METHOD,
+    source: backtest.SOURCE,
+    caveat: backtest.CAVEAT,
+    ...report,
+  };
+  if (TRACK_FIXTURE) body.synthetic = true;
+  if (horizonHours != null) body.horizon = horizonHours;
+  res.json(body);
 }));
 
 app.get('/api/rwa/issuers', safe(async (_req, res) => {
