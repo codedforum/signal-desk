@@ -55,7 +55,7 @@ Those commits cover provenance labels and evidence endpoints, the track record v
 | **Data and Visualisation** | Regime read, sentiment gauge, breadth bar, interactive 3D sector rotation, chain explorer |
 | **Real World Assets** | The v5 RWA family: tokenised asset universe, per-asset registrant metadata including SEC CIK, the tokens representing each asset with their issuers, a dislocation leaderboard ranking the whole universe by how far apart its wrappers trade once weighted by where the volume is, and an issuer explorer |
 
-Submitted under one track, but the product covers all four.
+For Round 2 the entry is submitted under the Real World Assets track. The product also covers the other three tracks, and the Round 2 changes are the recorded track record, the backtest, the bridge check and the provenance labels described below.
 
 ### The MCP server
 
