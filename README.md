@@ -26,12 +26,32 @@ npm run capability        # what your key can actually reach
 npm test                  # probe rules and spread maths, no key and no network needed
 ```
 
+### Run it without a key
+
+Start `scripts/mock-cmc.mjs` and set `CMC_BASE_URL` to that mock. The header comment in the script shows the variable. Set `CMC_API_KEY` to any placeholder; the mock does not check it. Set `TRACK_RECORD_FIXTURE=1` so the track record, the backtest and `rwa_spread_history` read `fixtures/spread-history.sample.jsonl` and mark the result synthetic.
+
+## What changed in Round 2 (from 18 Nov 2026)
+
+This project existed before the hackathon. Round 1 was September 2026. The Round 2 integration is the recorded track record, the backtest and the provenance layer.
+
+Commit subjects since then:
+
+- R2 2026-12-08: bridge check labels on the dislocation board
+- R2 2026-12-08: backtest section on the Track record tab with baseline and caveat
+- R2 2026-12-08: backtest of the unusually wide flag, no look ahead, with baseline and Wilson interval
+- R2 2026-12-08: Track record tab with per-asset chart, gaps and downloads
+- R2 2026-12-08: track record API over the recorded spread history, with synthetic fixture
+- R2 2026-12-08: source chips and evidence dialog on RWA figures, keyless sample mock
+- R2 2026-12-08: provenance metadata and evidence endpoints for CMC calls
+
+Those commits cover provenance labels and evidence endpoints, the track record view and API, the backtest, bridge check labels on the dislocation board, and the keyless sample mock in `scripts/mock-cmc.mjs` selected with `CMC_BASE_URL`. `mcp/server.js` adds `rwa_spread_history` and `rwa_provenance`.
+
 ## All four tracks, one product
 
 | Track | In this build |
 |---|---|
 | **Markets and Trading Tools** | Screener with local filtering, watchlist, portfolio with live PnL, price alerts evaluated client side |
-| **AI Agents and Automation** | `mcp/server.js`, an MCP server exposing ten tools over stdio to any LLM client, and a question box on the desk itself that retrieves first and answers second, so every figure in a reply comes from a live call and is shown underneath it |
+| **AI Agents and Automation** | `mcp/server.js`, an MCP server exposing twelve tools over stdio to any LLM client, and a question box on the desk itself that retrieves first and answers second, so every figure in a reply comes from a live call and is shown underneath it |
 | **Data and Visualisation** | Regime read, sentiment gauge, breadth bar, interactive 3D sector rotation, chain explorer |
 | **Real World Assets** | The v5 RWA family: tokenised asset universe, per-asset registrant metadata including SEC CIK, the tokens representing each asset with their issuers, a dislocation leaderboard ranking the whole universe by how far apart its wrappers trade once weighted by where the volume is, and an issuer explorer |
 
@@ -39,7 +59,7 @@ Submitted under one track, but the product covers all four.
 
 ### The MCP server
 
-Ten tools, and they expose the ANALYSIS rather than thin endpoint wrappers. A model
+Twelve tools, and they expose the ANALYSIS rather than thin endpoint wrappers. A model
 asking "what is the market doing" wants a regime read and a breadth number, not 200
 rows of JSON it has to reduce itself, badly.
 
@@ -54,6 +74,8 @@ rwa_assets        tokenised equities, commodities and funds, by tokenised market
 rwa_asset         one asset: its registrant, its SEC CIK, and every token representing it
 rwa_spreads       the whole universe ranked by dislocation, against each asset's own history
 rwa_issuers       who mints tokenised assets, and everything one issuer has minted
+rwa_spread_history one asset's track record, its latest weighted spread against that history, and hit rates at 1h, 6h and 24h
+rwa_provenance    CMC calls this process has made, trimmed to endpoint, method, params, time, status, credits and cached
 ```
 
 `rwa_asset` is the one worth calling out. Asked "who issues tokenised NVDA", a model
@@ -96,6 +118,19 @@ Every panel names its source in the UI as well as here.
 | `/v5/real-world-assets/issuers/list` | GET | the issuer explorer | yes |
 | `/v5/real-world-assets/issuers` | GET | one issuer and everything it has tokenised | yes |
 | `/v5/real-world-assets/market-pairs/list` | GET | per-asset market pairs, refused on free | no |
+
+App routes that read the recorder, and the CMC endpoints behind each one:
+
+| Route | CMC endpoints |
+|---|---|
+| `GET /api/rwa/track-record` | `/v5/real-world-assets/assets/list` and `/v5/real-world-assets/quotes/latest`, through the recorder |
+| `GET /api/rwa/track-record/:id` | the same two, through the recorder |
+| `GET /api/rwa/track-record-export.json` | the same two, through the recorder |
+| `GET /api/rwa/track-record-export.csv` | the same two, through the recorder |
+| `GET /api/rwa/backtest` | `/v5/real-world-assets/quotes/latest`, through the recorder |
+| `GET /api/evidence` | none on the request. It returns CMC calls this process has already made |
+
+The track record and backtest routes also ask the live board for names. That board uses the same asset list and quotes calls. Recorded readings still answer if the board does not.
 
 **Everything the product needs to be useful runs on the free tier.** The paid endpoints
 add breadth, not substance, which was deliberate: a dashboard that only works after

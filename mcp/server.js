@@ -14,18 +14,24 @@
 //   claude mcp add signal-desk -- node /path/to/mcp/server.js
 //   or add to any MCP client config with CMC_API_KEY in the environment.
 
-require('dotenv').config();
+if (require.main === module) require('dotenv').config();
 const cmc = require('../lib/cmc');
 const sig = require('../lib/signal');
 const { wrapperSpread } = require('../lib/spread');
 const { spreadBoard } = require('../lib/board');
 const history = require('../lib/history');
+const trackrecord = require('../lib/trackrecord');
+const backtest = require('../lib/backtest');
 const path = require('path');
 
 // The same file the server records into, so an agent sees exactly the history
 // the site does rather than a second, emptier copy of it.
 const hist = new history.SpreadHistory(
   process.env.HISTORY_FILE || path.join(__dirname, '..', 'data', 'spread-history.jsonl'));
+// Same switch as the HTTP track record routes. The fixture shifts timestamps
+// on read and does not rewrite the file.
+const TRACK_FIXTURE = process.env.TRACK_RECORD_FIXTURE === '1';
+const FIXTURE_FILE = path.join(__dirname, '..', 'fixtures', 'spread-history.sample.jsonl');
 const HISTORY_WINDOW_DAYS = Math.min(
   Number(process.env.HISTORY_WINDOW_DAYS) || 30, history.RETAIN_DAYS);
 const pastOf = (id) => hist
@@ -162,7 +168,166 @@ const TOOLS = [
       'so the answer distinguishes a plan limit from a real absence.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
+  {
+    name: 'rwa_spread_history',
+    description:
+      'Track record for one tokenised asset, by id or symbol. Returns readings, span, coverage and gaps, the latest ' +
+      'weighted spread with its percentile and band against that asset\'s own recorded history, and the backtest hit ' +
+      'rates at 1h, 6h and 24h. Uses the same recorder file as the site. When TRACK_RECORD_FIXTURE=1 the file is the ' +
+      'synthetic sample and the result says so. Every result includes source and a caveat: the figures are descriptive, not advice.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'RWA asset id. Pass this or symbol.' },
+        symbol: { type: 'string', description: 'Ticker symbol. Pass this or id.' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'rwa_provenance',
+    description:
+      'CMC calls this process has already made, as a JSON array trimmed to endpoint, method, params, fetchedAt, ' +
+      'status, credits and cached. An empty array means nothing has been called yet.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
 ];
+
+// Ids the sample mock serves. Names apply only while the fixture flag is on,
+// so a live id is never labelled as a sample.
+const SAMPLE_ASSETS = [
+  { id: 9001, symbol: 'SCHP', name: 'Sample Chipmaker' },
+  { id: 9002, symbol: 'SGLD', name: 'Sample Gold Trust' },
+  { id: 9003, symbol: 'SCLD', name: 'Sample Cloud Corp' },
+  { id: 9004, symbol: 'STRY', name: 'Sample Treasury Fund' },
+  { id: 9005, symbol: 'SBUL', name: 'Sample Bullion' },
+  { id: 9006, symbol: 'SRTL', name: 'Sample Retailer' },
+];
+
+function historyStore(now) {
+  if (!TRACK_FIXTURE) return hist;
+  return trackrecord.shiftedHistory(FIXTURE_FILE, now);
+}
+
+function historyMeta() {
+  const meta = {
+    source: trackrecord.SOURCE,
+    caveat: backtest.CAVEAT,
+    synthetic: TRACK_FIXTURE,
+  };
+  if (TRACK_FIXTURE) meta.banner = trackrecord.BANNER;
+  return meta;
+}
+
+function firstText(...vals) {
+  for (const v of vals) {
+    if (v == null) continue;
+    const s = String(v).trim();
+    if (s) return s;
+  }
+  return '';
+}
+
+function idResult(idText) {
+  if (!/^\d+$/.test(idText) || Number(idText) <= 0) {
+    return { error: 'id must be a positive number', ...historyMeta() };
+  }
+  const id = Number(idText);
+  const sample = TRACK_FIXTURE ? SAMPLE_ASSETS.find((a) => a.id === id) : null;
+  return {
+    id,
+    symbol: sample ? sample.symbol : null,
+    name: sample ? sample.name : `Asset ${id}`,
+  };
+}
+
+async function symbolResult(raw) {
+  const symbol = raw.toUpperCase();
+  if (TRACK_FIXTURE) {
+    const sample = SAMPLE_ASSETS.find((a) => a.symbol === symbol);
+    if (!sample) return { error: `unknown symbol ${symbol}`, ...historyMeta() };
+    return { id: sample.id, symbol: sample.symbol, name: sample.name };
+  }
+  const r = await cmc.rwaAssets({ limit: 250 });
+  if (!r.ok) return { error: `rwa assets unavailable (${r.verdict})`, detail: r.msg, ...historyMeta() };
+  const hit = cmc.rwaRows(r.data, 'rwa_assets')
+    .find((a) => String(a.symbol || '').toUpperCase() === symbol);
+  if (!hit) return { error: `unknown symbol ${symbol}`, ...historyMeta() };
+  const id = Number(hit.rwa_id ?? hit.id);
+  return { id, symbol: hit.symbol || symbol, name: hit.name || `Asset ${id}` };
+}
+
+async function resolveSpreadAsset(args) {
+  const idText = firstText(args && args.id, args && args.rwa_id);
+  const symbolText = firstText(args && args.symbol);
+  const assetText = firstText(args && args.asset);
+  if (!idText && !symbolText && !assetText) {
+    return { error: 'an asset id or symbol is required', ...historyMeta() };
+  }
+  if (idText) return idResult(idText);
+  const raw = symbolText || assetText;
+  if (/^\d+$/.test(raw)) return idResult(raw);
+  return symbolResult(raw);
+}
+
+async function rwaSpreadHistory(args = {}) {
+  const asset = await resolveSpreadAsset(args);
+  if (asset.error) return asset;
+  const now = Math.floor(Date.now() / 1000);
+  const store = historyStore(now);
+  const since = now - history.RETAIN_DAYS * history.DAY;
+  const series = store.series(asset.id, since).filter((p) => p.t <= now);
+  const summary = trackrecord.summarise(series, now);
+  const latestPoint = series.length ? series[series.length - 1] : null;
+  const band = summary.verdict;
+  const tested = backtest.evaluate(series);
+  return {
+    id: asset.id,
+    symbol: asset.symbol,
+    name: asset.name,
+    ...historyMeta(),
+    summary: {
+      readings: summary.readings,
+      spanDays: summary.spanDays,
+      coverage: summary.coverage,
+      gaps: summary.gaps,
+      largestGapMinutes: summary.largestGapMinutes,
+      firstAt: summary.firstAt,
+      lastAt: summary.lastAt,
+      expectedReadings: summary.expectedReadings,
+    },
+    latest: {
+      weightedSpreadBps: latestPoint ? latestPoint.weighted : null,
+      percentile: band ? band.percentile : null,
+      band: band ? band.band : null,
+    },
+    backtest: {
+      horizons: tested.horizons.map((h) => ({
+        hours: h.hours,
+        events: h.events,
+        resolved: h.resolved,
+        hitRate: h.hitRate,
+        wilson95: h.wilson95,
+      })),
+    },
+  };
+}
+
+function trimEvidence(row) {
+  return {
+    endpoint: row.endpoint,
+    method: row.method,
+    params: row.params,
+    fetchedAt: row.fetchedAt,
+    status: row.status,
+    credits: row.credits,
+    cached: row.cached,
+  };
+}
+
+function rwaProvenance() {
+  return cmc.evidence().map(trimEvidence);
+}
 
 async function runTool(name, args = {}) {
   switch (name) {
@@ -402,6 +567,10 @@ async function runTool(name, args = {}) {
         checks,
       };
     }
+    case 'rwa_spread_history':
+      return rwaSpreadHistory(args);
+    case 'rwa_provenance':
+      return rwaProvenance();
     default:
       return { error: `unknown tool ${name}` };
   }
@@ -438,19 +607,23 @@ async function handle(req) {
   if (id !== undefined) fail(id, -32601, `method not found: ${method}`);
 }
 
-let buf = '';
-process.stdin.setEncoding('utf8');
-process.stdin.on('data', (chunk) => {
-  buf += chunk;
-  let nl;
-  while ((nl = buf.indexOf('\n')) >= 0) {
-    const line = buf.slice(0, nl).trim();
-    buf = buf.slice(nl + 1);
-    if (!line) continue;
-    let req;
-    try { req = JSON.parse(line); } catch { continue; }
-    handle(req).catch((e) => { if (req?.id !== undefined) fail(req.id, -32603, String(e.message)); });
-  }
-});
+if (require.main === module) {
+  let buf = '';
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', (chunk) => {
+    buf += chunk;
+    let nl;
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line) continue;
+      let req;
+      try { req = JSON.parse(line); } catch { continue; }
+      handle(req).catch((e) => { if (req?.id !== undefined) fail(req.id, -32603, String(e.message)); });
+    }
+  });
 
-process.stderr.write(`[signal-desk mcp] ready, ${TOOLS.length} tools, key ${process.env.CMC_API_KEY ? 'present' : 'MISSING'}\n`);
+  process.stderr.write(`[signal-desk mcp] ready, ${TOOLS.length} tools, key ${process.env.CMC_API_KEY ? 'present' : 'MISSING'}\n`);
+}
+
+module.exports = { runTool, TOOLS, rwaSpreadHistory, rwaProvenance };
