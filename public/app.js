@@ -90,8 +90,48 @@ function statusLabel(item) {
   return code;
 }
 
+// Indents compact JSON text by walking it, so an excerpt that was cut at the
+// size cap (and so is not valid JSON) still prints one field per line. String
+// contents are copied through untouched.
+function indentJsonText(text) {
+  const out = [];
+  let depth = 0;
+  let inStr = false;
+  let esc = false;
+  const nl = () => { out.push('\n' + '  '.repeat(Math.max(depth, 0))); };
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inStr) {
+      out.push(c);
+      if (esc) esc = false;
+      else if (c === '\\') esc = true;
+      else if (c === '"') inStr = false;
+      continue;
+    }
+    if (c === '"') { inStr = true; out.push(c); continue; }
+    if (c === '{' || c === '[') {
+      const close = c === '{' ? '}' : ']';
+      let j = i + 1;
+      while (j < text.length && /\s/.test(text[j])) j++;
+      out.push(c);
+      if (text[j] === close) { out.push(close); i = j; continue; }
+      depth++; nl();
+      continue;
+    }
+    if (c === '}' || c === ']') { depth--; nl(); out.push(c); continue; }
+    if (c === ',') { out.push(c); nl(); continue; }
+    if (c === ':') { out.push(': '); continue; }
+    if (/\s/.test(c)) continue;
+    out.push(c);
+  }
+  return out.join('');
+}
+
 function prettyExcerpt(text) {
-  try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; }
+  const raw = String(text == null ? '' : text);
+  try { return JSON.stringify(JSON.parse(raw), null, 2); } catch { /* cut at the cap, indent by hand */ }
+  if (!/^\s*[\[{]/.test(raw)) return raw;
+  return indentJsonText(raw);
 }
 
 let srcOpener = null;
