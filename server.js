@@ -243,6 +243,14 @@ const aboutText = (v) => {
 
 const firstUrl = (v) => (Array.isArray(v) ? v[0] : v) || '';
 
+function provenanceFrom(...results) {
+  const out = [];
+  for (const r of results) {
+    if (r && r.meta) out.push(r.meta);
+  }
+  return out;
+}
+
 // Asset types that actually return rows. Probed once at boot rather than pinned,
 // because a hardcoded list of upstream types goes stale the moment CMC adds one.
 let rwaTypeCache = null;
@@ -455,6 +463,16 @@ app.post('/api/ask', safe(async (req, res) => {
   });
 }));
 
+app.get('/api/evidence/one', (req, res) => {
+  const endpoint = String(req.query.endpoint || '');
+  const row = cmc.evidence().find((e) => e.endpoint === endpoint) || null;
+  res.json({ ok: !!row, data: row });
+});
+
+app.get('/api/evidence', (_req, res) => {
+  res.json({ ok: true, data: cmc.evidence() });
+});
+
 app.get('/api/rwa/types', safe(async (_req, res) => {
   res.json({ ok: true, all: cmc.RWA_TYPES, populated: await liveRwaTypes() });
 }));
@@ -463,11 +481,12 @@ app.get('/api/rwa/assets', safe(async (req, res) => {
   const type = String(req.query.type || '');
   const limit = Math.min(Math.max(Number(req.query.limit) || 60, 1), 250);
   const r = await cmc.rwaAssets({ type, limit });
-  if (!r.ok) return res.json({ ok: false, verdict: r.verdict, msg: r.msg, data: [] });
+  const provenance = provenanceFrom(r);
+  if (!r.ok) return res.json({ ok: false, verdict: r.verdict, msg: r.msg, data: [], provenance });
   const rows = cmc.rwaRows(r.data, 'rwa_assets').map(rwaAssetRow);
   res.json({
     ok: true, total: r.data?.total_size ?? rows.length, type,
-    data: rows, usage: cmc.usage(),
+    data: rows, usage: cmc.usage(), provenance,
   });
 }));
 
@@ -480,7 +499,10 @@ app.get('/api/rwa/asset/:id', safe(async (req, res) => {
     cmc.rwaInfo([id]), cmc.rwaQuotes([id]), cmc.rwaPairs(id, 10),
   ]);
   if (!info.ok && !quote.ok) {
-    return res.json({ ok: false, verdict: info.verdict, msg: info.msg, data: null });
+    return res.json({
+      ok: false, verdict: info.verdict, msg: info.msg, data: null,
+      provenance: provenanceFrom(info, quote, pairs),
+    });
   }
   const meta = cmc.rwaRows(info.data, 'rwa_assets')[0] || {};
   const q = cmc.rwaRows(quote.data, 'rwa_assets')[0] || {};
@@ -524,6 +546,7 @@ app.get('/api/rwa/asset/:id', safe(async (req, res) => {
     // teaches the reader nothing about why it is missing.
     marketPairs: pairs.ok ? cmc.rwaRows(pairs.data, 'market_pairs') : null,
     marketPairsVerdict: pairs.verdict,
+    provenance: provenanceFrom(info, quote, pairs),
   });
 }));
 
@@ -534,8 +557,10 @@ app.get('/api/rwa/asset/:id', safe(async (req, res) => {
 // scale with viewers, only with time.
 app.get('/api/rwa/spreads', safe(async (req, res) => {
   const limit = Math.min(Math.max(Number(req.query.limit) || 50, 2), 50);
-  const board = await spreadBoard(limit, platforms);
-  if (!board.ok) return res.json(board);
+  const traced = await cmc.trace(() => spreadBoard(limit, platforms));
+  const board = traced.result;
+  const provenance = traced.provenance;
+  if (!board.ok) return res.json({ ...board, provenance });
 
   // Each row measured against its own past, which is the question a single
   // number cannot answer: 120 basis points is meaningless until you know
@@ -546,7 +571,7 @@ app.get('/api/rwa/spreads', safe(async (req, res) => {
     r.history = history.verdict(past, r.weightedSpreadBps);
   }
 
-  res.json({ ...board, historyWindowDays: HISTORY_WINDOW_DAYS, usage: cmc.usage() });
+  res.json({ ...board, historyWindowDays: HISTORY_WINDOW_DAYS, usage: cmc.usage(), provenance });
 }));
 
 // The series behind that verdict, for one asset.
@@ -566,7 +591,8 @@ app.get('/api/rwa/spread-history/:id', safe(async (req, res) => {
 
 app.get('/api/rwa/issuers', safe(async (_req, res) => {
   const r = await cmc.rwaIssuers(100);
-  if (!r.ok) return res.json({ ok: false, verdict: r.verdict, msg: r.msg, data: [] });
+  const provenance = provenanceFrom(r);
+  if (!r.ok) return res.json({ ok: false, verdict: r.verdict, msg: r.msg, data: [], provenance });
   const rows = cmc.rwaRows(r.data, 'issuers').map((i) => ({
     id: i.issuer_id ?? i.id,
     name: i.name || '',
@@ -574,7 +600,7 @@ app.get('/api/rwa/issuers', safe(async (_req, res) => {
     logo: i.logo || '',
     tokens: i.num_tokens ?? 0,
   })).sort((a, b) => (b.tokens || 0) - (a.tokens || 0));
-  res.json({ ok: true, total: rows.length, data: rows, usage: cmc.usage() });
+  res.json({ ok: true, total: rows.length, data: rows, usage: cmc.usage(), provenance });
 }));
 
 // One issuer and everything it has tokenised. This is the issuer explorer: it
@@ -582,7 +608,8 @@ app.get('/api/rwa/issuers', safe(async (_req, res) => {
 // else have they minted", which the category taxonomy cannot answer.
 app.get('/api/rwa/issuer/:id', safe(async (req, res) => {
   const r = await cmc.rwaIssuer(req.params.id, 100);
-  if (!r.ok) return res.json({ ok: false, verdict: r.verdict, msg: r.msg, data: null });
+  const provenance = provenanceFrom(r);
+  if (!r.ok) return res.json({ ok: false, verdict: r.verdict, msg: r.msg, data: null, provenance });
   const d = r.data || {};
   // The issuer token list carries identity only: name, symbol and the ids that
   // link back. No price and no network, so the table shows what exists rather
@@ -601,6 +628,7 @@ app.get('/api/rwa/issuer/:id', safe(async (req, res) => {
       tokens: d.num_tokens ?? tokens.length,
     },
     tokens,
+    provenance,
   });
 }));
 
@@ -618,13 +646,17 @@ app.get('/api/rwa/sectors', safe(async (_req, res) => {
       volume24h: Number(c.volume || 0),
     } : { id, label, missing: true };
   }).filter((r) => !r.missing);
-  res.json({ ok: cats.ok, verdict: cats.verdict, data: out, usage: cmc.usage() });
+  res.json({
+    ok: cats.ok, verdict: cats.verdict, data: out, usage: cmc.usage(),
+    provenance: provenanceFrom(cats),
+  });
 }));
 
 // Constituents of one tokenised sector.
 app.get('/api/rwa/sector/:id', safe(async (req, res) => {
   const r = await cmc.category(req.params.id, 60);
-  if (!r.ok) return res.json({ ok: false, verdict: r.verdict, msg: r.msg, data: null });
+  const provenance = provenanceFrom(r);
+  if (!r.ok) return res.json({ ok: false, verdict: r.verdict, msg: r.msg, data: null, provenance });
   const coins = (r.data?.coins || []).map((c) => ({
     id: c.id, symbol: c.symbol, name: c.name, rank: c.cmc_rank,
     price: c.quote?.USD?.price ?? null,
@@ -633,7 +665,10 @@ app.get('/api/rwa/sector/:id', safe(async (req, res) => {
     marketCap: c.quote?.USD?.market_cap ?? null,
     volume24h: c.quote?.USD?.volume_24h ?? null,
   })).sort((a, b) => (b.marketCap || 0) - (a.marketCap || 0));
-  res.json({ ok: true, name: r.data?.name || '', description: (r.data?.description || '').slice(0, 400), data: coins });
+  res.json({
+    ok: true, name: r.data?.name || '', description: (r.data?.description || '').slice(0, 400),
+    data: coins, provenance,
+  });
 }));
 
 // The chain lookup needs the crypto ids, which only the quotes payload carries,
